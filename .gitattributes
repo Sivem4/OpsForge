@@ -1,0 +1,12 @@
+# Use LF for detected text on Windows and Linux.
+* text=auto eol=lf
+
+# Common binary formats are stored without text conversion.
+*.png binary !eol
+*.jpg binary !eol
+*.jpeg binary !eol
+*.gif binary !eol
+*.webp binary !eol
+*.ico binary !eol
+*.pdf binary !eol
+*.zip binary !eol

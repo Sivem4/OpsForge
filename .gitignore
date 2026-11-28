@@ -1,0 +1,43 @@
+# .NET and test artifacts
+bin/
+obj/
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Frontend dependencies and build artifacts
+node_modules/
+dist/
+dist-ssr/
+.vite/
+
+# Local IDE and OS files
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+appsettings.Local.json
+secrets.local/
+
+# Local Compose overrides
+compose.local.yaml
+compose.local.yml
+docker-compose.local.yaml
+docker-compose.local.yml
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
