@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.1.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <UserSecretsId>OpsForge.Api-5e2dc0e4-bd46-4e43-9a27-9ef4e13b9348</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="[10.0.15]" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="[10.0.15]">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <InternalsVisibleTo Include="OpsForge.Api.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>OpsForge.ReleaseVersion</_Parameter1>
+      <_Parameter2>$(Version)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(OpsForgeCommitSha)' != ''">
+      <_Parameter1>OpsForge.CommitSha</_Parameter1>
+      <_Parameter2>$(OpsForgeCommitSha)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(OpsForgeBuildTimestampUtc)' != ''">
+      <_Parameter1>OpsForge.BuildTimestampUtc</_Parameter1>
+      <_Parameter2>$(OpsForgeBuildTimestampUtc)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <Target Name="ValidateOpsForgeReleaseMetadata" BeforeTargets="GetAssemblyAttributes">
+    <Error Condition="'$(OpsForgeCommitSha)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(OpsForgeCommitSha)', '\A[0-9a-f]{40}\z'))"
+           Text="OpsForgeCommitSha must contain exactly 40 lowercase hexadecimal characters." />
+    <Error Condition="'$(OpsForgeBuildTimestampUtc)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(OpsForgeBuildTimestampUtc)', '\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z'))"
+           Text="OpsForgeBuildTimestampUtc must use the UTC format yyyy-MM-ddTHH:mm:ssZ." />
+    <PropertyGroup Condition="'$(OpsForgeBuildTimestampUtc)' != ''">
+      <_OpsForgeValidatedTimestamp>$([System.DateTime]::ParseExact('$(OpsForgeBuildTimestampUtc)', 'yyyy-MM-ddTHH:mm:ssZ', $([System.Globalization.CultureInfo]::GetCultureInfo(''))))</_OpsForgeValidatedTimestamp>
+    </PropertyGroup>
+  </Target>
+</Project>
