@@ -4,11 +4,11 @@
 
 OpsForge is a portfolio project about building, delivering, and operating a small .NET and React application. It uses an incident and application health dashboard as the workload for practicing Docker, CI/CD, and production operations.
 
-## Planned application
+## Application
 
-- Incident registry with create, read, update, and delete operations and three statuses, Open, In Progress, and Resolved.
-- Application health dashboard with backend and database health checks.
-- Application version and Git commit metadata, plus build and deployment information where available.
+- The backend implements incident create, read, update, and delete operations with three statuses, Open, In Progress, and Resolved.
+- GET /health/live reports whether the API responds, GET /health/ready checks SQL Server connectivity, and GET /api/version reports the built artifact's version.
+- The React dashboard manages incidents and displays API liveness, SQL readiness, and the backend artifact identity. See [React dashboard development](docs/development.md#react-dashboard-development) for local setup.
 
 ## Engineering objectives
 
@@ -29,7 +29,13 @@ OpsForge is a portfolio project about building, delivering, and operating a smal
 
 ## Project status
 
-Phase 0, Repository Foundation, establishes the project documentation and repository conventions. The application and delivery pipeline are planned capabilities. See the [roadmap](docs/roadmap.md) and [proposed architecture](docs/architecture.md).
+Phase 1A was accepted after owner verification of the build, 33 database-independent tests, both LocalDB migrations, five SQL Server integration tests, and manual CRUD with persistence across an API restart.
+
+Phase 1B was accepted after final code review and owner verification of the operational endpoints, with all 69 automated tests passing. The owner also verified build-time version metadata and readiness recovery on the same API process during a dedicated LocalDB outage experiment. See the [Phase 1B verification record](docs/development.md#phase-1b-verification), [roadmap](docs/roadmap.md), and [proposed architecture](docs/architecture.md).
+
+Phase 1C was accepted after final code review, all 28 frontend automated tests passed, and the owner confirmed all 13 browser smoke-test checks. See the [Phase 1C acceptance record](docs/development.md#phase-1c-acceptance).
+
+**Phase 1 · Application Foundation is functionally complete.** The owner will stage, commit, and merge it after final review. [Phase 2 · Containerization](docs/roadmap.md#phase-2--containerization) is the next planned phase and has not started.
 
 ## License
 

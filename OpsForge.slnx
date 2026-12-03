@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/OpsForge.Api/OpsForge.Api.csproj" />
+  <Project Path="tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj" />
+</Solution>
