@@ -35,7 +35,7 @@ Phase 1B was accepted after final code review and owner verification of the oper
 
 Phase 1C was accepted after final code review, all 28 frontend automated tests passed, and the owner confirmed all 13 browser smoke-test checks. See the [Phase 1C acceptance record](docs/development.md#phase-1c-acceptance).
 
-**Phase 1 · Application Foundation is functionally complete.** The owner will stage, commit, and merge it after final review. [Phase 2 · Containerization](docs/roadmap.md#phase-2--containerization) is the next planned phase and has not started.
+**Phase 1 · Application Foundation is complete and merged into main.** [Phase 2A · API Containerization](docs/development.md#phase-2a-acceptance) is accepted. Phase 2B frontend containerization and Phase 2C consolidated verification are also accepted. **Phase 2 is complete** after the owner's final portable smoke test on the existing images. See the [Phase 2 verification record](docs/development.md#phase-2-consolidated-verification).
 
 ## License
 

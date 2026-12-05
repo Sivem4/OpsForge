@@ -543,3 +543,672 @@ Repeat this procedure for future regression testing.
 5. Run the frontend checks above and verify `dist/index.html` and its assets exist. Confirm the production JavaScript does not contain the development API upstream `http://127.0.0.1:5080`. Record the check results together with the browser smoke test.
 
 A database outage experiment is optional and requires separate owner authorization. Follow the [dedicated LocalDB procedure](#dedicated-localdb-failure-and-recovery) with the dedicated lab database and its existing safeguards. Leave `OpsForge_Dev` and `OpsForge_Phase1Tests` online. Keep the write-capable dashboard and API local.
+
+## API containerization
+
+Phase 2A is technically accepted after static review, cross-phase lockfile integrity verification, and both owner Docker builds and runtime smoke tests.
+
+### Image design and build context
+
+Build from the repository root with [the API Dockerfile](../src/OpsForge.Api/Dockerfile). The SDK stage and runtime stage use Ubuntu Noble images pinned by version tag and multi-platform index digest. The owner build explicitly selects `linux/amd64`. A tag describes the base version, while the pinned index digest fixes its platform manifests. The image ID shown by local image inspection identifies the local result. A future published image will have its own registry manifest digest. Update base tags and digests together under review. Retest the image after an update, and coordinate SDK changes with an explicitly approved update to `global.json`.
+
+The API [context allowlist](../src/OpsForge.Api/Dockerfile.dockerignore) admits the production API source, project and lockfile, `appsettings.json`, `global.json`, and `NuGet.Config`. It excludes host build outputs, development configuration and launch settings, other projects, tests, Git metadata, review files, local data, and secret files by default. Docker uses this file to filter its build context. Git uses `.gitignore` to decide how to treat untracked paths. Review the allowlist when adding production source directories or shared MSBuild files. The owner BuildKit builds succeeded with the reviewed allowlist. Static inspection identified the intended production inputs. A successful build establishes that its required inputs were available. Transfer figures alone cannot establish which files were excluded.
+
+Restore uses the API project alone in locked mode. Restore and publish both use Release, framework-dependent output, and `UseAppHost=false`. The project and lock manifests are copied first. Application source enters after restore, and the optional metadata arguments appear only at publish. This lets source edits and metadata changes reuse the restore layer. Publish uses `--no-restore` and only its output enters the runtime image.
+
+### Runtime contract and release metadata
+
+The runtime uses Production configuration, listens on container port 8080, and launches `dotnet OpsForge.Api.dll` directly as PID 1 with the official non-root UID 1654 (`APP_UID`). The local experiment publishes the port exclusively on 127.0.0.1, drops all capabilities, and sets no-new-privileges. Docker Engine 28.0.0 or later is required for the local port-publishing procedure.
+
+Container runtime settings use `ConnectionStrings__OpsForge` and `OpsForge__Health__ReadinessTimeoutSeconds`. The readiness timeout defaults to 3 seconds and accepts values from 1 through 10. The smoke test uses synthetic credentials and a closed loopback port **inside** the container. This exercises the unavailable-database response without reaching SQL Server or Windows LocalDB. Expect `GET /health/live` to return 200 with healthy JSON, `GET /health/ready` to return 503 with unhealthy JSON, and `GET /api/version` to return 200 after that readiness failure. The container should still be running. Liveness and readiness remain distinct API contracts. A Docker image health check is deferred.
+
+The optional build arguments `OPSFORGE_COMMIT_SHA` and `OPSFORGE_BUILD_TIMESTAMP_UTC` map to the existing MSBuild metadata properties. A supplied SHA consists of 40 lowercase hex digits. A supplied timestamp uses UTC in `yyyy-MM-ddTHH:mm:ssZ` form. Runtime environment values cannot change metadata already embedded at publish time. The smoke build uses deliberately synthetic values. Omitted arguments leave both response fields null. Changing the timestamp can change the published assembly even when the source revision is the same. Keep secrets out of build arguments and image layers.
+
+### Phase 2A acceptance
+
+The API image passed static code review, cross-phase lockfile integrity verification, and both owner builds and runtime smoke tests. The accepted design uses a multi-stage build with versioned and digest-pinned .NET SDK 10.0.400 and ASP.NET Core runtime 10.0.15 bases. Linux locked restore uses the cached manifest layers, and the framework-dependent Release publish supplies the files for the non-root runtime. Release identity is embedded at build time. Deployment settings remain runtime configuration. The owner smoke tests exercise loopback-only publishing, graceful shutdown, and cleanup restricted to the experiment container.
+
+The Phase 1 NuGet lockfile hashes were reproduced exactly by converting the current LF bytes to CRLF in memory. The Phase 1 commit and current HEAD contain identical LF blobs. No dependency changes were detected.
+
+#### Owner Docker build results
+
+Both local `linux/amd64` builds used the reviewed Dockerfile and pinned base images.
+
+| Variant | Local image ID | Reported inspection size (bytes) |
+| --- | --- | ---: |
+| `opsforge-api:phase2a-smoke` | `sha256:9a850eae6aba686efcabfff2c0310c08b3f123b852e1a13ad6408525347600d6` | 462640356 |
+| `opsforge-api:phase2a-default` | `sha256:187e258b0a4e0917b72717b65f814ca7740bbc6f234f69b5c2f8d343ced152ce` | 462640425 |
+
+The owner reported approximately 463 MB of disk usage and 128 MB of content size for each image. The local image IDs matched the exported manifest-list digests in the owner's Docker environment. Both results are local builds. Registry publication and inspection of a registry artifact remain future work.
+
+| Reported BuildKit operation | Synthetic build | Default build |
+| --- | ---: | ---: |
+| SDK base preparation | 63.7 s | — |
+| ASP.NET Core runtime base preparation | 27.1 s | — |
+| Build-context transfer | 47.87 kB | 1.51 kB |
+| Manifest and source COPY | — | CACHED |
+| Locked NuGet restore | 12.1 s | CACHED |
+| Release publish | 3.4 s | 3.4 s |
+| Image export | 2.6 s | 2.6 s |
+
+The transfer figures describe bytes reported by BuildKit for each build. The complete logical context size and proof of sensitive-file exclusion cannot be derived from those figures. The timing entries are for individual operations. BuildKit can run operations in parallel, and no total duration is inferred.
+
+#### Owner runtime results
+
+Both owner experiments reported PASS. The reviewed records agree on image and container identity, `linux/amd64`, the entrypoint `dotnet OpsForge.Api.dll`, configured UID 1654, container port 8080, the non-privileged configuration, all capabilities dropped with none added, and the configured no-new-privileges option.
+
+| Recorded check | Synthetic image | Default image |
+| --- | --- | --- |
+| Liveness | HTTP 200, `healthy` | HTTP 200, `healthy` |
+| Readiness against the unavailable SQL target | HTTP 503, `unhealthy` | HTTP 503, `unhealthy` |
+| API version after readiness failure | HTTP 200, `0.1.0` | HTTP 200, `0.1.0` |
+| Commit SHA | `0123456789abcdef0123456789abcdef01234567` | `null` |
+| Build timestamp | `2026-01-02T03:04:05Z` | `null` |
+| Final container state | `exited`, exit code `0`, `OOMKilled=false` | `exited`, exit code `0`, `OOMKilled=false` |
+
+Both shutdown logs show the application started in Production and shut down normally. The owner smoke-test PASS also covers effective UID 1654 for the container user and PID 1, `CapEff=0`, `NoNewPrivs=1`, both .NET runtimes at 10.0.15, absence of the SDK, the expected files under `/app`, and absence of development configuration, source, and host build directories there. The procedure checks the live port bindings on `127.0.0.1` (18080 and 18081), that each container stays running after the HTTP checks, and that cleanup removes only the current experiment container. Those assertions passed according to the owner. The saved exit records have no active port mappings.
+
+#### Verification boundaries
+
+The controlled readiness failure covers an unavailable SQL target. Real SQL Server connectivity from containers remains unverified. Container SQL migrations and Compose networking belong to Phase 3. Security scanning and broader supply-chain verification remain future work. Versioned and pinned inputs improve repeatability. Bit-identical reproducibility has not been established. Keep unauthenticated write endpoints local. Docker Engine access remains restricted in the agent sandbox.
+
+### Owner verification after code review
+
+From the OpsForge repository root, run the following blocks in order in the same Windows PowerShell 5.1 or PowerShell 7 console. The builds, pulls, container execution and cleanup all belong to the owner after review. Use the local Linux amd64 context. The first block checks the endpoint, Engine, and Buildx, and defines a wrapper that checks Docker exit codes.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$opsDockerCli = (Get-Command docker.exe -ErrorAction Stop).Source
+$opsDockerContext = & $opsDockerCli context show
+if ($LASTEXITCODE -ne 0 -or !$opsDockerContext) { throw 'Cannot determine Docker context.' }
+$opsDockerEndpoints = & $opsDockerCli context inspect $opsDockerContext --format '{{json .Endpoints}}'
+if ($LASTEXITCODE -ne 0 -or !$opsDockerEndpoints) { throw 'Cannot inspect Docker context.' }
+$opsDockerEndpoint = ($opsDockerEndpoints | ConvertFrom-Json).docker.Host
+if ($opsDockerEndpoint -notmatch '^npipe:////\./pipe/[^/]+$') {
+    throw 'Select a local Docker Desktop context in your own console.'
+}
+if ($env:BUILDX_BUILDER) { throw 'Use an owner console without a BUILDX_BUILDER override.' }
+
+function Invoke-OpsForgeDocker {
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $opsDockerCli --context $opsDockerContext @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker $($args[0]) failed with exit code $LASTEXITCODE." }
+}
+
+Invoke-OpsForgeDocker version
+Invoke-OpsForgeDocker info --format 'OS={{.OperatingSystem}} type={{.OSType}} arch={{.Architecture}}'
+Invoke-OpsForgeDocker buildx version
+$engine = Invoke-OpsForgeDocker version --format '{{json .Server}}' | ConvertFrom-Json
+$engineVersion = [regex]::Match($engine.Version, '^\d+\.\d+\.\d+')
+if (!$engineVersion.Success -or [version]($engineVersion.Value) -lt [version]'28.0.0' -or
+    $engine.Version -match '(?i)-(rc|beta|alpha)' -or $engine.Os -cne 'linux' -or $engine.Arch -cne 'amd64') {
+    throw 'Smoke testing requires a local Linux amd64 Engine at version 28.0.0 or later.'
+}
+```
+
+Build both local tags using the same Dockerfile and pinned bases. Use the plain build output to see whether the second build reports `CACHED` on the restore step. Run the builds consecutively in the same builder with unchanged restore inputs. The default build omits both metadata arguments.
+
+```powershell
+$opsSmokeImage = 'opsforge-api:phase2a-smoke'
+$opsDefaultImage = 'opsforge-api:phase2a-default'
+$opsSyntheticSha = '0123456789abcdef0123456789abcdef01234567'
+$opsSyntheticTime = '2026-01-02T03:04:05Z'
+$opsBuild = @('build', '--progress=plain', '--platform=linux/amd64', '--file', 'src/OpsForge.Api/Dockerfile')
+
+Invoke-OpsForgeDocker @opsBuild --tag $opsSmokeImage --build-arg "OPSFORGE_COMMIT_SHA=$opsSyntheticSha" --build-arg "OPSFORGE_BUILD_TIMESTAMP_UTC=$opsSyntheticTime" .
+Invoke-OpsForgeDocker @opsBuild --tag $opsDefaultImage .
+```
+
+Define the HTTP checks. Startup uses one monotonic 15-second observation budget and a shared cancellation deadline. Only a refused loopback connection is retried during startup. The next delay is capped by the remaining budget. Unexpected HTTP responses and malformed JSON fail immediately. After startup, readiness and version each have a separate six-second client timeout. The synthetic version test compares the exact timestamp token in the response JSON, independent of automatic date conversion by the shell. The default test checks that both properties are present and contain JSON null.
+
+```powershell
+Add-Type -AssemblyName System.Net.Http
+
+function Read-OpsForgeResponse($Client, [string]$Uri, [System.Threading.CancellationToken]$Token) {
+    $response = $Client.GetAsync($Uri, [System.Net.Http.HttpCompletionOption]::ResponseContentRead, $Token).GetAwaiter().GetResult()
+    try {
+        [pscustomobject]@{
+            Code = [int]$response.StatusCode
+            Raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        }
+    } finally { $response.Dispose() }
+}
+
+function Read-OpsForgeJson($Response, [int]$ExpectedCode, [string]$Route) {
+    if ($Response.Code -ne $ExpectedCode) {
+        throw "$Route returned HTTP $($Response.Code), expected $ExpectedCode."
+    }
+    try { $body = ConvertFrom-Json -InputObject $Response.Raw -ErrorAction Stop }
+    catch { throw "$Route returned malformed JSON." }
+    if ($body -isnot [pscustomobject] -or $Response.Raw.TrimStart() -notmatch '^\{') {
+        throw "$Route did not return a JSON object."
+    }
+    $body
+}
+
+function Test-OpsForgeConnectionRefused([Exception]$Failure) {
+    for ($cause = $Failure; $null -ne $cause; $cause = $cause.InnerException) {
+        if ($cause -is [System.Net.Sockets.SocketException]) {
+            return $cause.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionRefused
+        }
+    }
+    return $false
+}
+
+function Wait-OpsForgeLiveness($Client, [string]$BaseUrl) {
+    $budget = [TimeSpan]::FromSeconds(15)
+    $reply = $null
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $deadline = [System.Threading.CancellationTokenSource]::new($budget)
+    try {
+        while ($clock.Elapsed -lt $budget -and !$deadline.IsCancellationRequested) {
+            try {
+                $reply = Read-OpsForgeResponse $Client "$BaseUrl/health/live" $deadline.Token
+                break
+            } catch {
+                if ($deadline.IsCancellationRequested -or $clock.Elapsed -ge $budget) {
+                    throw 'Startup observation exceeded its 15-second deadline.'
+                }
+                if (!(Test-OpsForgeConnectionRefused $_.Exception)) { throw }
+            }
+
+            $delayMs = [int][Math]::Min(250, [Math]::Floor(($budget - $clock.Elapsed).TotalMilliseconds))
+            if ($delayMs -le 0 -or $deadline.IsCancellationRequested) { break }
+            [System.Threading.Tasks.Task]::Delay($delayMs, $deadline.Token).GetAwaiter().GetResult()
+        }
+        if ($null -eq $reply -or $deadline.IsCancellationRequested -or $clock.Elapsed -ge $budget) {
+            throw 'Startup observation exceeded its 15-second deadline.'
+        }
+        $reply
+    } finally { $deadline.Dispose() }
+}
+
+function Confirm-OpsForgeVersion($Response, [switch]$Synthetic) {
+    $version = Read-OpsForgeJson $Response 200 '/api/version'
+    foreach ($field in @('version', 'commitSha', 'buildTimestampUtc')) {
+        if ($null -eq $version.PSObject.Properties[$field]) { throw "Version response is missing $field." }
+    }
+    if ($version.version -cne '0.1.0') { throw 'Unexpected API version.' }
+
+    if ($Synthetic) {
+        $rawTimestamp = '"buildTimestampUtc"\s*:\s*"' + [regex]::Escape($opsSyntheticTime) + '"\s*(?=[,}])'
+        if ($version.commitSha -cne $opsSyntheticSha -or $Response.Raw -cnotmatch $rawTimestamp) {
+            throw 'The version response does not match the synthetic build inputs.'
+        }
+    } elseif ($null -ne $version.commitSha -or $null -ne $version.buildTimestampUtc) {
+        throw 'The default version response must contain JSON null for both optional fields.'
+    }
+}
+
+function Confirm-OpsForgeHttp([int]$HostPort, [switch]$Synthetic) {
+    $baseUrl = "http://127.0.0.1:$HostPort"
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(6)
+    try {
+        $live = Wait-OpsForgeLiveness $client $baseUrl
+        if ((Read-OpsForgeJson $live 200 '/health/live').status -cne 'healthy') {
+            throw 'Liveness did not report healthy.'
+        }
+
+        $ready = Read-OpsForgeResponse $client "$baseUrl/health/ready" ([System.Threading.CancellationToken]::None)
+        if ((Read-OpsForgeJson $ready 503 '/health/ready').status -cne 'unhealthy') {
+            throw 'Readiness did not report unhealthy.'
+        }
+
+        $version = Read-OpsForgeResponse $client "$baseUrl/api/version" ([System.Threading.CancellationToken]::None)
+        Confirm-OpsForgeVersion $version -Synthetic:$Synthetic
+        $live, $ready, $version
+    } finally { $client.Dispose() }
+}
+```
+
+Define image inspection and the guarded container lifecycle. Each run records its Docker context, name, unique label and image ID before creation. Docker records the container ID in a dedicated cidfile, and successful run output must agree with it. Cleanup checks the recorded identity before stopping or deleting a container. A failed runtime assertion still triggers cleanup, and a cleanup problem accompanies an earlier verification failure. Shutdown and logs are recorded before removal. Abnormal shutdown or failed diagnostics retain the container for owner review.
+
+```powershell
+function Get-OpsForgeSmokeState($Run, [string]$ContainerId) {
+    if ($Run.context -cne $opsDockerContext -or $ContainerId -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'The recorded context or container ID is invalid.'
+    }
+    $inspection = Invoke-OpsForgeDocker container inspect --format '{{json .}}' $ContainerId | ConvertFrom-Json
+    $state = [pscustomobject]@{
+        id = $inspection.Id
+        name = $inspection.Name
+        image = $inspection.Image
+        runKey = $inspection.Config.Labels.'org.opsforge.smoke.run'
+        user = $inspection.Config.User
+        running = $inspection.State.Running
+        status = $inspection.State.Status
+        exitCode = $inspection.State.ExitCode
+        oomKilled = $inspection.State.OOMKilled
+        ports = $inspection.NetworkSettings.Ports
+        capDrop = $inspection.HostConfig.CapDrop
+        capAdd = $inspection.HostConfig.CapAdd
+        privileged = $inspection.HostConfig.Privileged
+        securityOpt = $inspection.HostConfig.SecurityOpt
+    }
+    if ($state.id -cne $ContainerId -or $state.name -cne ('/' + $Run.name) -or
+        $state.runKey -cne $Run.runKey -or $state.image -cne $Run.imageId) {
+        throw 'Container identity does not match the recorded experiment. Leave it untouched.'
+    }
+    $state
+}
+
+function Save-OpsForgeSmokeLogs([string]$ContainerId, [string]$EvidenceDir) {
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $lines = @(& $opsDockerCli --context $opsDockerContext logs --tail 100 $ContainerId 2>&1)
+    $logExit = $LASTEXITCODE
+    [IO.File]::WriteAllLines((Join-Path $EvidenceDir 'container.log'), [string[]]$lines)
+    if ($logExit -ne 0) { throw "Docker logs failed with exit code $logExit. See container.log." }
+}
+
+function Complete-OpsForgeSmoke($Run, [string]$ContainerId, [string]$EvidenceDir, [switch]$RequireRunning) {
+    $beforeStop = Get-OpsForgeSmokeState $Run $ContainerId
+    $stopFailure = $null
+    if ($beforeStop.running) {
+        try { Invoke-OpsForgeDocker stop --time 10 $ContainerId | Out-Null }
+        catch { $stopFailure = $_ }
+    }
+
+    $afterStop = Get-OpsForgeSmokeState $Run $ContainerId
+    $afterStop | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $EvidenceDir 'exit.json') -Encoding UTF8
+    Save-OpsForgeSmokeLogs $ContainerId $EvidenceDir
+
+    if ($null -ne $stopFailure) { throw $stopFailure }
+    if ($RequireRunning -and !$beforeStop.running) {
+        throw "The container exited before the graceful stop check. See $EvidenceDir."
+    }
+    if ($afterStop.status -cne 'exited' -or $afterStop.exitCode -ne 0 -or $afterStop.oomKilled -ne $false) {
+        throw "Unexpected shutdown. Inspect the retained container and evidence in $EvidenceDir."
+    }
+    Invoke-OpsForgeDocker rm $ContainerId | Out-Null
+}
+
+function Confirm-OpsForgeRuntime($ImageInfo, $Run, [string]$ContainerId) {
+    $state = Get-OpsForgeSmokeState $Run $ContainerId
+    $port = $state.ports.PSObject.Properties['8080/tcp']
+    $bindings = @()
+    if ($null -ne $port -and $null -ne $port.Value) { $bindings = @($port.Value) }
+    if (!$state.running -or $state.user -cne '1654' -or $bindings.Count -ne 1 -or
+        @($state.ports.PSObject.Properties).Count -ne 1 -or
+        $bindings[0].HostIp -cne '127.0.0.1' -or $bindings[0].HostPort -cne [string]$Run.hostPort) {
+        throw 'Unexpected container user, running state or host port binding.'
+    }
+    if ($state.privileged -ne $false -or @($state.capDrop) -notcontains 'ALL' -or
+        $null -ne ($state.capAdd | Select-Object -First 1) -or
+        !($state.securityOpt -match '^no-new-privileges[:=]true$')) {
+        throw 'Unexpected container capability or no-new-privileges configuration.'
+    }
+
+    $effectiveUid = Invoke-OpsForgeDocker exec $ContainerId id -u
+    $processStatus = Invoke-OpsForgeDocker exec $ContainerId cat /proc/1/status
+    if ($effectiveUid -cne '1654' -or
+        !($processStatus -match '^Uid:\s+\d+\s+1654\s+\d+\s+\d+\s*$') -or
+        !($processStatus -match '^CapEff:\s+0+\s*$') -or
+        !($processStatus -match '^NoNewPrivs:\s+1\s*$')) {
+        throw 'Effective UID or PID 1 security flags differ from the expected runtime identity.'
+    }
+
+    $runtimes = @(Invoke-OpsForgeDocker exec $ContainerId dotnet --list-runtimes)
+    $sdks = @(Invoke-OpsForgeDocker exec $ContainerId dotnet --list-sdks)
+    if (!($runtimes -match '^Microsoft\.NETCore\.App 10\.0\.15 ') -or
+        !($runtimes -match '^Microsoft\.AspNetCore\.App 10\.0\.15 ') -or $sdks.Count -ne 0) {
+        throw 'Expected .NET and ASP.NET Core 10.0.15 runtimes and no installed SDK.'
+    }
+
+    $appFiles = @(Invoke-OpsForgeDocker exec $ContainerId ls -1A /app)
+    foreach ($file in @('OpsForge.Api.dll', 'OpsForge.Api.deps.json', 'OpsForge.Api.runtimeconfig.json', 'appsettings.json')) {
+        if ($appFiles -cnotcontains $file) { throw "Published file is missing: $file." }
+    }
+    $unexpected = @(Invoke-OpsForgeDocker exec $ContainerId find /app '(' '(' -type d '(' -name src -o -name bin -o -name obj -o -name tests -o -name .git -o -name Migrations -o -name Incidents -o -name Operations -o -name Data -o -name Properties ')' ')' -o '(' -type f '(' -name '*.cs' -o -name '*.csproj' -o -name packages.lock.json -o -name appsettings.Development.json ')' ')' ')' -print)
+    if ($unexpected.Count -ne 0 -or $appFiles -contains 'appsettings.Development.json') {
+        throw "Found source, build or development-only files in /app: $($unexpected -join ', ')."
+    }
+    $ImageInfo | ConvertTo-Json -Depth 8
+    $state | ConvertTo-Json -Depth 8
+    $processStatus | Where-Object { $_ -match '^(Uid|CapEff|NoNewPrivs):' }
+    $runtimes
+    $appFiles
+}
+
+function Invoke-OpsForgeSmoke([string]$Image, [string]$Name, [int]$HostPort, [switch]$Synthetic) {
+    $containerId = $null
+    $verificationFailure = $null
+    $cleanupFailure = $null
+
+    $inspection = Invoke-OpsForgeDocker image inspect --format '{{json .}}' $Image | ConvertFrom-Json
+    $imageInfo = [pscustomobject]@{
+        id = $inspection.Id
+        tags = $inspection.RepoTags
+        os = $inspection.Os
+        arch = $inspection.Architecture
+        size = $inspection.Size
+        entrypoint = $inspection.Config.Entrypoint
+        ports = $inspection.Config.ExposedPorts
+        user = $inspection.Config.User
+    }
+    if ($imageInfo.os -cne 'linux' -or $imageInfo.arch -cne 'amd64' -or $imageInfo.tags -cnotcontains $Image -or
+        $imageInfo.id -cnotmatch '^sha256:[a-f0-9]{64}$' -or $imageInfo.size -le 0 -or $imageInfo.user -cne '1654' -or
+        @($imageInfo.entrypoint).Count -ne 2 -or $imageInfo.entrypoint[0] -cne 'dotnet' -or
+        $imageInfo.entrypoint[1] -cne 'OpsForge.Api.dll' -or $null -eq $imageInfo.ports.PSObject.Properties['8080/tcp']) {
+        throw "Unexpected image configuration for $Image."
+    }
+
+    if (@(Invoke-OpsForgeDocker container ls -a --format '{{.Names}}') -ccontains $Name) {
+        throw "Existing container $Name will be left untouched."
+    }
+    if (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq $HostPort) {
+        throw "Host port $HostPort is occupied."
+    }
+
+    $runKey = [guid]::NewGuid().ToString('N')
+    $evidenceDir = Join-Path ([IO.Path]::GetTempPath()) "opsforge-phase2a-$runKey"
+    New-Item -ItemType Directory -Path $evidenceDir | Out-Null
+    $cidFile = Join-Path $evidenceDir 'container.cid'
+    $run = [pscustomobject]@{
+        context = $opsDockerContext
+        name = $Name
+        runKey = $runKey
+        imageId = $imageInfo.id
+        hostPort = $HostPort
+    }
+    $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceDir 'run.json') -Encoding UTF8
+    $imageInfo | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidenceDir 'image.json') -Encoding UTF8
+    Write-Host "Evidence directory: $evidenceDir"
+
+    $unavailableSql = 'Server=tcp:127.0.0.1,1;Database=OpsForge_Phase2A_Smoke;User ID=phase2a_placeholder;Password=synthetic_not_a_secret;Encrypt=True'
+    try {
+        Invoke-OpsForgeDocker image history $imageInfo.id --format '{{.Size}} | {{.CreatedBy}}' |
+            Tee-Object -FilePath (Join-Path $evidenceDir 'history.txt')
+        $opsRun = @(
+            'run', '--detach', '--pull=never', '--name', $Name, '--cidfile', $cidFile,
+            '--label', "org.opsforge.smoke.run=$runKey", '--publish', "127.0.0.1:$($HostPort):8080/tcp",
+            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true',
+            '--env', "ConnectionStrings__OpsForge=$unavailableSql",
+            '--env', 'OpsForge__Health__ReadinessTimeoutSeconds=3', $imageInfo.id
+        )
+        $started = @(Invoke-OpsForgeDocker @opsRun)
+        if ($started.Count -ne 1 -or $started[0] -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Docker did not return a single container ID.'
+        }
+        $containerId = $started[0]
+        if ((Get-Content -Raw -LiteralPath $cidFile).Trim() -cne $containerId) {
+            throw 'Docker run output differs from the recorded container ID.'
+        }
+
+        Confirm-OpsForgeRuntime $imageInfo $run $containerId
+        $checks = @(Confirm-OpsForgeHttp $HostPort -Synthetic:$Synthetic)
+        $checks | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $evidenceDir 'http.json')
+        if (!(Get-OpsForgeSmokeState $run $containerId).running) {
+            throw 'The API container did not remain running after the HTTP checks.'
+        }
+    } catch { $verificationFailure = $_ }
+    finally {
+        try {
+            if (!$containerId -and (Test-Path -LiteralPath $cidFile -PathType Leaf)) {
+                $containerId = (Get-Content -Raw -LiteralPath $cidFile).Trim()
+            }
+            if ($containerId) {
+                Complete-OpsForgeSmoke $run $containerId $evidenceDir -RequireRunning:($null -eq $verificationFailure)
+            }
+        } catch { $cleanupFailure = $_ }
+    }
+
+    if ($verificationFailure) {
+        if ($cleanupFailure) { Write-Warning "Cleanup also failed: $($cleanupFailure.Exception.Message)" }
+        throw $verificationFailure
+    }
+    if ($cleanupFailure) { throw $cleanupFailure }
+    Write-Host "PASS for $Image. Evidence: $evidenceDir"
+}
+```
+
+Run both variants. Each experiment reports the image ID, local tag, platform, actual byte size and history. It verifies the configured entrypoint, UID and exposed port, the bound host port, effective UID of the exec user and PID 1, effective capabilities and no-new-privileges, runtime versions, absence of SDK, and published application files. The readiness check precedes the version request. Both optional fields must match the synthetic values for the first image and be null for the second. A healthy shutdown has status exited, exit code 0, and OOMKilled false. Save the two printed evidence directory paths. Both local images are retained for review.
+
+```powershell
+Invoke-OpsForgeSmoke -Image $opsSmokeImage -Name 'opsforge-phase2a-api-smoke' -HostPort 18080 -Synthetic
+Invoke-OpsForgeSmoke -Image $opsDefaultImage -Name 'opsforge-phase2a-api-default' -HostPort 18081
+```
+
+### Recover an interrupted experiment
+
+Run the context check and define the helper functions above in a new console if needed. Skip the build and smoke invocations. Use the printed evidence directory from the interrupted run. The cidfile identifies the container when available. If absent, the exact recorded name resolves the candidate ID, and the identity check still requires the recorded context, label, name, and image ID. If the check fails or the container has already been removed, stop recovery at that point.
+
+```powershell
+$evidenceDir = 'C:\path\to\the\printed\opsforge-phase2a-evidence-directory'
+$run = Get-Content -Raw -LiteralPath (Join-Path $evidenceDir 'run.json') | ConvertFrom-Json
+if ($run.context -cne $opsDockerContext) { throw 'The recorded experiment uses another Docker context.' }
+
+$cidFile = Join-Path $evidenceDir 'container.cid'
+if (Test-Path -LiteralPath $cidFile -PathType Leaf) {
+    $id = (Get-Content -Raw -LiteralPath $cidFile).Trim()
+} else {
+    $id = Invoke-OpsForgeDocker container inspect --format '{{.Id}}' $run.name
+}
+Get-OpsForgeSmokeState $run $id | ConvertTo-Json -Depth 8
+Complete-OpsForgeSmoke $run $id $evidenceDir
+```
+
+If the normal recovery reports an abnormal exit, inspect the saved logs and exit record. When the exact recorded container has exited or was created without ever starting, the following commands save the final evidence and remove it. Manual cleanup of a failed or incomplete experiment does not count as a successful smoke test.
+
+```powershell
+$state = Get-OpsForgeSmokeState $run $id
+if ($state.running -or $state.status -notin @('exited', 'created')) {
+    throw 'Review the stop failure before attempting removal.'
+}
+$state | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidenceDir 'exit.json') -Encoding UTF8
+Save-OpsForgeSmokeLogs $id $evidenceDir
+Invoke-OpsForgeDocker rm $id
+```
+
+## Frontend containerization
+
+Phase 2B is accepted. The owner passed both the earlier runtime smoke test and the final run of the portable verification script on the existing frontend and API images.
+
+The build uses pinned Node.js 24.18.0 on Debian Bookworm slim and npm 11.16.0 from the Node distribution. The Dockerfile checks the exact versions before a manifest-first npm install with `npm ci --include=dev`, then runs the existing `npm run build`. The frontend directory is the build context. Its allowlist includes the TypeScript tests, test setup, and Vitest configuration needed by the existing typecheck. The runtime receives only the built `dist` files and the Nginx configuration. Revisit the allowlist when adding source directories, static files or build configuration. Update a base tag and digest together through review. Node.js 24.18.1 is a later security release. A separately approved toolchain update and security verification are required before production deployment.
+
+Nginx runs in the foreground as UID 101 on port 8080 and inherits the base image's SIGQUIT stop signal. It serves `/srv/opsforge` and resolves `opsforge-api` on the dedicated bridge through Docker DNS at `127.0.0.11`. Compose can preserve the alias. Future Azure deployment needs a separate decision about the resolver and service address. The browser uses its current origin for API, health and static requests. The proxy preserves the URI, query, method and body, passes through upstream status and body, avoids replay, and sets `no-store`. The smoke procedure exercises GET requests only. Header handling preserves the browser Host and replaces forwarded client address and scheme at this local hop. Forwarded headers do not establish client identity.
+
+HTML and SPA fallback use `no-cache`. Hashed JavaScript and CSS use one-year immutable caching for 200, 206 and 304 responses. Missing hashed assets use `no-store` with HTTP 404. A dotted final path segment is treated as a static file, so a client-side route containing a dot in its final segment returns 404 unless a matching static file exists. Missing static assets never receive the SPA document. Review this rule if the application adds client-side routes with dotted final segments.
+
+Nginx timeouts apply to connection establishment and inactivity between successive writes or reads. The browser retains its existing overall request budgets. The verification client uses its own 24-second per-request timeout and a monotonic 60-second polling window so it can observe Nginx gateway responses. Polling retries only explicitly allowed conditions and gives each started request its full budget. The readiness check keeps its three-second API setting. DNS `valid=5s` controls cache validity. Recovery also depends on resolver and API startup behavior.
+
+### Owner build and smoke checks after code review
+
+Use the following two blocks from the repository root if you need to build the frontend image. If the verified images are already available, go directly to the standalone smoke test below. Use the local Linux amd64 Docker Desktop Engine (28.0.0 or later). The owner performs the Docker operations after code review.
+
+#### 1. Inspect the local environment
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$contextOutput = & docker.exe context show
+if ($LASTEXITCODE -ne 0 -or !$contextOutput) { throw 'Cannot determine Docker context.' }
+$context = $contextOutput.Trim()
+
+function Invoke-OpsDocker {
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    & docker.exe --context $context @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker $($args[0]) failed with exit code $LASTEXITCODE." }
+}
+
+$endpoints = Invoke-OpsDocker context inspect $context --format '{{json .Endpoints}}' | ConvertFrom-Json
+if ($endpoints.docker.Host -notmatch '^npipe:////\./pipe/[^/]+$' -or $env:BUILDX_BUILDER) {
+    throw 'Use the local Docker Desktop context and its default builder.'
+}
+$engine = Invoke-OpsDocker version --format '{{json .Server}}' | ConvertFrom-Json
+$engineVersion = [regex]::Match($engine.Version, '^\d+\.\d+\.\d+')
+if (!$engineVersion.Success -or [version]($engineVersion.Value) -lt [version]'28.0.0' -or
+    $engine.Version -match '(?i)-(rc|beta|alpha)' -or $engine.Os -ne 'linux' -or $engine.Arch -ne 'amd64') {
+    throw 'Use a local Linux amd64 Engine at version 28.0.0 or later.'
+}
+
+foreach ($id in @(Invoke-OpsDocker network ls --quiet)) {
+    Invoke-OpsDocker network inspect --format '{{.Name}} {{json .IPAM.Config}}' $id
+}
+Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -ne '0.0.0.0/0' |
+    Sort-Object DestinationPrefix | Select-Object DestinationPrefix, InterfaceAlias, NextHop
+```
+
+Compare the proposed `172.30.24.0/28` against the Docker subnets and relevant host and VPN routes above. A more general route can also overlap. If it overlaps, choose a free subnet and update the gateway and three container addresses together below. Leave existing networks and routes untouched.
+
+#### 2. Establish the evidence location and build the frontend image
+
+```powershell
+$runKey = [guid]::NewGuid().ToString('N')
+$run = [pscustomobject]@{
+    Key = $runKey
+    Context = $context
+    Network = "opsforge-phase2b-$runKey"
+    Web = "opsforge-phase2b-$runKey-web"
+    ApiA = "opsforge-phase2b-$runKey-api-a"
+    ApiB = "opsforge-phase2b-$runKey-api-b"
+    Subnet = '172.30.24.0/28'
+    Gateway = '172.30.24.1'
+    WebIp = '172.30.24.2'
+    ApiAIp = '172.30.24.3'
+    ApiBIp = '172.30.24.4'
+    HostPort = 18082
+    NetworkId = $null
+    WebId = $null
+    ApiAId = $null
+    ApiBId = $null
+    WebImageId = $null
+    ApiImageId = $null
+}
+$label = "org.opsforge.phase2b.run=$($run.Key)"
+$evidence = Join-Path ([IO.Path]::GetTempPath()) "opsforge-phase2b-$($run.Key)"
+New-Item -ItemType Directory -Path $evidence | Out-Null
+Write-Host "Evidence directory: $evidence"
+
+function Write-OpsEvidence([string]$File, $Value) {
+    $json = ConvertTo-Json -InputObject $Value -Depth 10
+    [IO.File]::WriteAllText((Join-Path $evidence $File), $json + [Environment]::NewLine,
+        [Text.UTF8Encoding]::new($false))
+}
+
+Write-OpsEvidence 'run.json' $run
+Write-OpsEvidence 'cleanup.json' ([pscustomobject]@{ status = 'not-started' })
+
+$nodeBase = 'docker.io/library/node:24.18.0-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d'
+$nginxBase = 'ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine-slim@sha256:bb9e3d088ffe714630d4b7bc8f76dd27dd905b24c4436819069555db5fd81e00'
+Invoke-OpsDocker buildx imagetools inspect $nodeBase
+Invoke-OpsDocker buildx imagetools inspect $nginxBase
+
+$apiTag = 'opsforge-api:phase2a-smoke'
+$expectedApiId = 'sha256:9a850eae6aba686efcabfff2c0310c08b3f123b852e1a13ad6408525347600d6'
+$apiImage = Invoke-OpsDocker image inspect $apiTag --format '{{json .}}' | ConvertFrom-Json
+if ($apiImage.Id -cne $expectedApiId -or $apiImage.Os -ne 'linux' -or $apiImage.Architecture -ne 'amd64') {
+    throw 'The local API image does not match the accepted Phase 2A image.'
+}
+$run.ApiImageId = $apiImage.Id
+Write-OpsEvidence 'run.json' $run
+
+$webTag = "opsforge-web:phase2b-$($run.Key)"
+Invoke-OpsDocker build --platform linux/amd64 --progress=plain --tag $webTag --file src/OpsForge.Web/Dockerfile src/OpsForge.Web
+$webImage = Invoke-OpsDocker image inspect $webTag --format '{{json .}}' | ConvertFrom-Json
+if ($webImage.Os -ne 'linux' -or $webImage.Architecture -ne 'amd64' -or
+    $webImage.Config.User -ne '101' -or $webImage.Config.StopSignal -ne 'SIGQUIT' -or
+    $null -eq $webImage.Config.ExposedPorts.PSObject.Properties['8080/tcp'] -or
+    $webImage.Config.Entrypoint -notcontains '/docker-entrypoint.sh' -or
+    $webImage.Config.Cmd -notcontains 'daemon off;') {
+    throw 'Unexpected frontend image configuration.'
+}
+$run.WebImageId = $webImage.Id
+Write-OpsEvidence 'run.json' $run
+Write-OpsEvidence 'images.json' @(
+    [pscustomobject]@{
+        tag = $apiTag; id = $apiImage.Id; os = $apiImage.Os; arch = $apiImage.Architecture
+        size = $apiImage.Size; user = $apiImage.Config.User
+    }
+    [pscustomobject]@{
+        tag = $webTag; id = $webImage.Id; os = $webImage.Os; arch = $webImage.Architecture
+        size = $webImage.Size; user = $webImage.Config.User; stopSignal = $webImage.Config.StopSignal
+        entrypoint = $webImage.Config.Entrypoint; command = $webImage.Config.Cmd
+        exposedPorts = $webImage.Config.ExposedPorts; nodeBase = $nodeBase; nginxBase = $nginxBase
+    }
+)
+```
+
+The build must pass the toolchain checks, locked install, typecheck and Vite production build. A repeat build with the same builder and unchanged inputs can demonstrate a cached `npm ci`. BuildKit transfer size describes transferred bytes.
+
+#### Run the smoke test against existing images
+
+The owner verified the frontend build and image inspection for `opsforge-web:phase2b-d5ee887aa8a849209a9965330347a222`, including the Node.js and npm checks, `npm ci`, typecheck and Vite production build. Docker inspection reported 29849255 bytes. The first owner attempts did not complete runtime verification. An earlier attempt recorded static HTML and asset cache responses, including conditional HTTP 304, and a gateway HTTP 502 before the API joined. The original console transcript identifies the earlier failure as the combined Nginx process identity or flags assertion, without identifying which individual check failed. A later attempt failed in the local PowerShell HTTP helper after trying to use a disposed client. Its frontend container exited normally and cleanup completed.
+
+The owner subsequently ran the runtime-assertion correction successfully on the two existing images. The frontend used Nginx 1.30.8 as PID 1 with effective UID 101, zero effective capabilities and NoNewPrivs set to 1. All 63 individual runtime checks passed. The root document returned HTTP 200 with `no-cache`. The hashed JavaScript returned HTTP 200 and a conditional HTTP 304 with immutable cache headers. Missing assets returned HTTP 404. The gateway returned HTTP 502 before API registration and HTTP 504 during API absence. The frontend remained available. The API was replaced at a different IP under the same alias. Liveness, unhealthy readiness and version recovered as expected. The frontend container ID, start time and restart count stayed the same. The owner confirmed all three browser checks. All three containers exited cleanly and the experiment network was removed. The recorded cleanup result was `passed=true`. The experiment has no measured recovery-duration metric.
+
+The owner subsequently passed the full smoke test with the portable verification script. The artifact manifest matched the inspected image IDs, both API containers returned the expected release metadata, and the recorded cleanup result was `passed=true`. See [Phase 2 consolidated verification](#phase-2-consolidated-verification) for the final evidence.
+
+Run the standalone script from the repository root in a fresh PowerShell process. Verification requires a local image reference and the full expected image ID for each artifact. Use IDs recorded independently in the corresponding build evidence. An image reference such as a tag selects the image to inspect. The script compares the result to the expected ID and starts the verified ID with `--pull=never`.
+
+For independently built local images with both optional API metadata fields unset:
+
+```powershell
+$frontendId = Read-Host 'Frontend image ID from the intended build record'
+$apiId = Read-Host 'API image ID from the intended build record'
+powershell.exe -NoProfile -File .\scripts\verification\Test-FrontendContainer.ps1 `
+    -FrontendImage 'opsforge-web:local' -ExpectedFrontendImageId $frontendId `
+    -ApiImage 'opsforge-api:local' -ExpectedApiImageId $apiId -ExpectedApiVersion '0.1.0'
+$LASTEXITCODE
+```
+
+Use the references from your build and set `-ExpectedApiVersion` to the intended release version. Omit an optional metadata parameter to require JSON `null` for that field. Supply `-ExpectedCommitSha` as 40 lowercase hex digits and `-ExpectedBuildTimestampUtc` in `yyyy-MM-ddTHH:mm:ssZ` format when the corresponding metadata is part of the build. These checks are independent. Both fields must be present in the API response.
+
+To reproduce the accepted owner run on the same existing images:
+
+```powershell
+powershell.exe -NoProfile -File .\scripts\verification\Test-FrontendContainer.ps1 `
+    -FrontendImage 'opsforge-web:phase2b-d5ee887aa8a849209a9965330347a222' `
+    -ExpectedFrontendImageId 'sha256:b63c6e68501d87a992a76e6e0d4ae04481cfc21a6884659c4f1f64f6e78e5406' `
+    -ApiImage 'opsforge-api:phase2a-smoke' `
+    -ExpectedApiImageId 'sha256:9a850eae6aba686efcabfff2c0310c08b3f123b852e1a13ad6408525347600d6' `
+    -ExpectedApiVersion '0.1.0' -ExpectedCommitSha '0123456789abcdef0123456789abcdef01234567' `
+    -ExpectedBuildTimestampUtc '2026-01-02T03:04:05Z'
+$LASTEXITCODE
+```
+
+For PowerShell 7, replace `powershell.exe` with `pwsh.exe`. Before typing `CREATE`, compare the proposed `172.30.24.0/28` with the Docker subnets and relevant host and VPN routes printed by the script. If it overlaps, choose a free subnet and use `-Subnet`, `-Gateway`, `-FrontendAddress`, `-ApiAAddress` and `-ApiBAddress` together. Use `-HostPort` to select a free loopback port if 18082 is occupied. Follow the three browser prompts without closing the browser tab between stages.
+
+The script creates a fresh experiment token, temporary evidence directory and HTTP client for each invocation. A collapsed exception message is insufficient to identify transport failures: `failure.json` saves the failing stage, exception details, full inner-exception chain and script stack trace. A disposed HTTP client is a local harness error and is never retried. A failed runtime or cleanup check exits nonzero. A smoke-test PASS requires successful assertions, owner confirmations and clean resource removal. Keep the printed evidence directory private.
+
+The frontend runtime stage saves the raw effective UID output, PID 1 status, process listing and Nginx process snapshot in `frontend-runtime-observations.json`. The process listing is diagnostic. The checks use numeric process IDs and the kernel's process status and command line to identify the Nginx master and workers. `frontend-runtime-checks.json` records the expected and observed values for each check even when checks fail. If collection fails, the observations file retains the data captured up to that point.
+
+The procedure expects HTML and SPA paths to return 200 with `text/html` and `no-cache`. It checks every JavaScript or CSS reference emitted in the HTML, exercises conditional revalidation of one hashed asset using its ETag or Last-Modified, and requires the same immutable policy on HTTP 304. If the build emits no standalone CSS, there is nothing to fetch for CSS. Missing hashed JavaScript and CSS still require 404 and `no-store`. The 206 policy is statically configured and range requests are outside this procedure.
+
+With the API absent, the frontend must still serve HTML and Nginx must return HTTP 502 or 504 with `no-store` for liveness. After each API start, the proxy must return 200 healthy, 503 unhealthy JSON and 200 version with the expected release metadata supplied for that run. API A must have left the bridge before API B joins under the same alias. The inspected IPs must differ. The frontend container ID, start time and restart count must stay unchanged. This exercises container replacement. It provides no separate result for restarting one API container. Browsers must show API-proxy failure as unknown with historical values, then restore liveness and version on manual refresh. The intentionally unavailable SQL target keeps readiness unhealthy throughout both API runs. No incident write is part of the smoke test.
+
+A successful run ends with clean exits and owner-confirmed browser observations, plus removal of this experiment's containers and bridge. Evidence includes inspected image properties, network membership and addresses, HTTP status and cache headers, config, process identity, exit records and logs. Unexpected HTTP responses, transport failures, browser checks and cleanup failures remain failures.
+
+#### Recover an interrupted experiment
+
+Select the original local Docker context and run recovery in a fresh process. Supply the saved evidence directory at the prompt.
+
+```powershell
+$interruptedEvidence = Read-Host 'Evidence directory for the interrupted run'
+powershell.exe -NoProfile -File .\scripts\verification\Test-FrontendContainer.ps1 -RecoverFrom $interruptedEvidence
+$LASTEXITCODE
+```
+
+Recovery verifies context, ownership label, image and resource identity. It writes results to a new temporary directory and leaves the source evidence untouched. A complete recovery is recorded as cleanup, independently of smoke-test acceptance. If a container is retained after an abnormal exit, review the new exit record and logs, then inspect the recorded exact ID in the original context. The owner may remove that specific stopped container after verifying its recorded ID, name, image and experiment label. Repeat recovery to remove the dedicated bridge after it is empty. Leave any resource with a different token, ID or image untouched. The local images are retained for review.
+
+## Phase 2 consolidated verification
+
+Phase 2A API containerization, Phase 2B frontend containerization and Phase 2C consolidated verification are accepted. Phase 2 is complete. Both owner API builds and runtime smoke tests passed. The combined frontend/API smoke test passed before the portability update, and the updated script passed static review, offline PowerShell regression checks and the final owner runtime test on the same images.
+
+| Area | Consolidated findings |
+| --- | --- |
+| Build and runtime boundaries | The API uses the pinned .NET 10.0.400 SDK and ASP.NET Core 10.0.15 runtime. Linux locked restore uses the committed NuGet lockfile, and the framework-dependent Release publish copies only published output into the runtime. The frontend uses pinned Node.js 24.18.0 and npm 11.16.0 for `npm ci --include=dev` and the existing Vite build. The pinned Nginx 1.30.8 runtime receives only the browser distribution and Nginx configuration. Owner builds confirmed both paths. |
+| Build context | The reviewed deny-by-default allowlists statically match 20 known API inputs from the repository root and 23 known frontend inputs from the frontend directory. The frontend inputs include TypeScript test files needed by typecheck. The allowlists exclude local dependency directories and build output. BuildKit transfer figures do not prove which files were excluded. |
+| Image footprint | The synthetic API image inspected at 462640356 bytes, and the default API image at 462640425 bytes. The owner reported about 463 MB disk usage and 128 MB content size for each API image. The frontend inspected at 29849255 bytes, with reported disk usage of 29.9 MB and content size of 8.38 MB. These are local image observations. |
+| API runtime and metadata | The .NET runtime image ran as UID 1654 with dropped capabilities and no-new-privileges. The owner verified the published `/app` layout, the two 10.0.15 runtimes and absence of the SDK. With the controlled unavailable SQL target, liveness returned 200 and readiness returned 503. The synthetic and default images returned the supplied release metadata and JSON null metadata respectively. The API used the exec-form `dotnet OpsForge.Api.dll` entrypoint and shut down cleanly. |
+| Frontend runtime, cache, and proxy | The owner verified non-root Nginx (UID 101), 12 worker processes, zero effective capabilities and NoNewPrivs set to 1. The document root contained an HTML shell and a hashed JavaScript bundle. HTML and SPA routes used `no-cache`. The bundle used immutable caching on HTTP 200 and 304, and missing assets returned 404. Proxied health and metadata responses used `no-store`. The frontend runtime had neither Node.js nor npm. |
+| Ports, isolation, and replacement | The API-only smoke tests published loopback ports. In the combined test, only the frontend published a loopback port. The API stayed on the dedicated bridge and was replaced at a different IP under the same `opsforge-api` alias. The proxy returned an expected gateway error during absence, then recovered through DNS without restarting the frontend. The frontend exit record and logs show graceful SIGQUIT shutdown. Cleanup passed. |
+
+The final owner run exited with code `0`. Its `expected-artifacts.json` matched the local image inspection and the images recorded for the run. Both API instances returned version `0.1.0`, commit `0123456789abcdef0123456789abcdef01234567`, and build timestamp `2026-01-02T03:04:05Z`. The final record contains 63 passing runtime assertions, 28 HTTP observations, unchanged frontend identity across five checkpoints, three owner-confirmed browser checks, and `cleanup.passed=true` after removal of the experiment network. The earlier combined test recorded 30 HTTP observations. The [existing-image smoke command](#run-the-smoke-test-against-existing-images) remains available for regression testing.
+
+The replacement test exposed a temporary gateway error and supplied no measured recovery duration. This phase verifies local containerization. Real SQL Server connectivity, persistent storage, migrations and CRUD through Compose belong to Phase 3. Security scanning, registry publication and production hardening remain future work. Pinned inputs and lockfiles improve repeatability. A bit-for-bit build comparison is outside this verification.
