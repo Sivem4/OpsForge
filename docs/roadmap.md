@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phase 0 establishes the repository documentation and conventions. Phase 1 is functionally complete. Phases 2–12 describe planned work. The [architecture](architecture.md) records approved principles, the proposed system, and deferred choices. Each phase follows the [development workflow](development-workflow.md).
+Phase 0 establishes the repository documentation and conventions. Phase 1 is complete and merged into main. Phases 2–12 describe the remaining delivery work. The [architecture](architecture.md) records approved principles, the proposed system, and deferred choices. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -14,7 +14,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 1 · Application Foundation
 
-- **Status** — Functionally complete. Phases 1A, 1B, and 1C passed code review and owner verification. Owner staging, commit, and merge are pending final review. See the [Phase 1C acceptance record](development.md#phase-1c-acceptance) for the frontend and browser verification results.
+- **Status** — Complete and merged into main by the owner. Phases 1A, 1B, and 1C passed code review and owner verification. See the [Phase 1C acceptance record](development.md#phase-1c-acceptance) for the frontend and browser verification results.
 - **Objective** — Establish a small, locally verifiable application.
 - **Deliverables** — ASP.NET Core API, React UI, incident CRUD and statuses, EF Core with SQL Server, backend and database health checks, and version metadata. Select the .NET SDK through `global.json` and explicitly select a Node.js version. Track `package-lock.json` and decide which NuGet dependency lockfiles to commit for deterministic restore.
 - **Acceptance criteria** — Follow the development instructions to restore dependencies with the selected toolchains, exercise incident CRUD and status changes, confirm persisted data, and observe health reporting when the database is unavailable.
@@ -23,7 +23,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 2 · Containerization
 
-- **Status** — Next planned phase. Planning and implementation have not started.
+- **Status** — [Phase 2A API containerization](development.md#phase-2a-acceptance) is accepted. [Phase 2B frontend containerization](development.md#frontend-containerization) and [Phase 2C consolidated verification](development.md#phase-2-consolidated-verification) are accepted. Phase 2 is complete after the owner passed the final portable smoke test.
 - **Objective** — Build reproducible application images with a small runtime footprint.
 - **Deliverables** — Multi-stage API and Nginx frontend images, explicitly versioned base images, a controlled build context, minimal runtime images, and non-root application containers. Evaluate digest pinning and how base image updates will be reviewed.
 - **Acceptance criteria** — Build and smoke-test both images. Verify the runtime identities, inspect the build context and image contents, and show that the base image references are explicit.
