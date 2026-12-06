@@ -610,7 +610,7 @@ Both shutdown logs show the application started in Production and shut down norm
 
 #### Verification boundaries
 
-The controlled readiness failure covers an unavailable SQL target. Real SQL Server connectivity from containers remains unverified. Container SQL migrations and Compose networking belong to Phase 3. Security scanning and broader supply-chain verification remain future work. Versioned and pinned inputs improve repeatability. Bit-identical reproducibility has not been established. Keep unauthenticated write endpoints local. Docker Engine access remains restricted in the agent sandbox.
+The Phase 2A readiness check used an unavailable SQL target. See the [Phase 3 acceptance record](#phase-3-acceptance) for live SQL connectivity, migrations and Compose networking. Security scanning and broader supply-chain verification remain future work. Versioned and pinned inputs improve repeatability. Bit-identical reproducibility has not been established. Keep unauthenticated write endpoints local. Docker Engine access remains restricted in the agent sandbox.
 
 ### Owner verification after code review
 
@@ -1211,4 +1211,107 @@ Phase 2A API containerization, Phase 2B frontend containerization and Phase 2C c
 
 The final owner run exited with code `0`. Its `expected-artifacts.json` matched the local image inspection and the images recorded for the run. Both API instances returned version `0.1.0`, commit `0123456789abcdef0123456789abcdef01234567`, and build timestamp `2026-01-02T03:04:05Z`. The final record contains 63 passing runtime assertions, 28 HTTP observations, unchanged frontend identity across five checkpoints, three owner-confirmed browser checks, and `cleanup.passed=true` after removal of the experiment network. The earlier combined test recorded 30 HTTP observations. The [existing-image smoke command](#run-the-smoke-test-against-existing-images) remains available for regression testing.
 
-The replacement test exposed a temporary gateway error and supplied no measured recovery duration. This phase verifies local containerization. Real SQL Server connectivity, persistent storage, migrations and CRUD through Compose belong to Phase 3. Security scanning, registry publication and production hardening remain future work. Pinned inputs and lockfiles improve repeatability. A bit-for-bit build comparison is outside this verification.
+The replacement test exposed a temporary gateway error and supplied no measured recovery duration. The [Phase 3 acceptance record](#phase-3-acceptance) covers real SQL Server connectivity, persistent storage, migrations and CRUD through Compose. Security scanning, registry publication and production hardening remain future work. Pinned inputs and lockfiles improve repeatability. A bit-for-bit build comparison is outside this verification.
+
+## Local Docker Compose stack
+
+Phase 3 runs the existing API and web images alongside SQL Server 2022 Developer on Linux amd64. Use a local Docker Engine 28 or newer with the Compose v2 plugin or a newer Compose release. Docker Engine 28 fixed local port exposure to other hosts on the same layer-2 network. Keep this stack local because the incident API allows unauthenticated writes. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+
+Only `web` publishes a port, by default `127.0.0.1:8080`. Set `OPSFORGE_WEB_PORT` in `.env` to select a free port. Nginx resolves `opsforge-api` on `frontend`; the API connects to `sql` on the internal `backend` network. Browser requests use relative paths. Compose scopes container, network and volume names to the project. Use the same project when reusing its volume.
+
+### Local credentials and migration lifecycle
+
+The ignored `.env` stores two different passwords. Use 16–128 ASCII letters, digits, underscores or hyphens for the app password so it can be used safely in both the SQL batch and the connection string. Use strong passwords that satisfy SQL Server password policy. The API receives the `opsforge_app` login, with `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `dbo.Incidents`. It can connect to `OpsForgeCompose` for readiness. Only SQL and the one-shot `migrate` service receive the `sa` password. Docker inspection and anyone with equivalent Engine access can read container environment values. Avoid printing the resolved `docker compose config` or dumping container environments. Use `docker compose config --quiet` to validate configuration. The SQL connection is encrypted and trusts the local self-signed SQL certificate within this Compose setup. Use validated certificates and managed secrets for any future deployment.
+
+SQL health executes `SELECT 1` over an authenticated connection using the image's `/opt/mssql-tools18/bin/sqlcmd`. The SQL pin is `2022-CU27-GDR2-ubuntu-22.04` (engine `16.0.4315.2`) with a registry digest. Update the pin in both `compose.yaml` and the migration Dockerfile when reviewing SQL image updates. The migration image builds an idempotent script from the existing EF Core migrations with the pinned SDK and `dotnet-ef`, after a locked project restore. The final job uses the same SQL image and its client tools. Keep its build-context allowlist aligned with new production source and shared build inputs.
+
+On stack startup, `migrate` waits for healthy SQL, creates `OpsForgeCompose` if absent, applies pending migrations and verifies the app login. The API waits for that job to exit successfully. The login is created on first use and retains its password on subsequent runs. Keep `.env` aligned with an existing volume and plan any password rotation explicitly. For an explicit repeat, with a matching volume and one migration job at a time, run `docker compose run --rm --build migrate`. Inspect `docker compose logs migrate` if startup is blocked. Correct the cause and rerun with the same volume. Stop API writes and back up any data you intend to keep before applying future schema changes.
+
+The API container health check uses the Ubuntu runtime's Bash and `/health/live`; SQL health for the application is reported separately by `/health/ready`. Nginx serves the dashboard independently while the API is starting or unavailable. Compose dependencies gate initial startup. Later health failures need operator attention and do not provide failover or restart unhealthy services.
+
+| Operation | Effect on local SQL data |
+| --- | --- |
+| `docker compose restart sql` | Restarts the existing container with the same named volume. |
+| `docker compose up -d --no-deps --force-recreate sql` | Replaces the SQL container and mounts the same project volume. |
+| `docker compose down` | Removes the project containers and networks and keeps the named volume. |
+| `docker compose down --volumes` | Deletes the project's SQL volume and its data. Reserve for intentional removal after verifying the project and any backup. |
+
+### Phase 3 acceptance
+
+The owner verified the stack on Docker Engine 29.10.1 (`linux/amd64`, `desktop-linux`). Compose configuration validation passed, the `web`, `api` and `migrate` images built using cached steps, and both networks were created. SQL became healthy. The migration service confirmed the migrations and application login and exited with code `0`.
+
+Through Nginx, liveness and readiness returned HTTP 200, and `/api/version` returned `0.1.0` with both optional fields `null`. The owner created and retrieved incident `2` and updated its status to `inProgress`. While SQL was stopped, liveness stayed at 200 and readiness returned 503. Recreating SQL changed the container ID, readiness recovered to 200, and the same incident retained its ID, status and timestamps. DELETE returned 204 and the subsequent GET returned 404.
+
+Only `web` had a host binding, at `127.0.0.1:8080`. `docker compose down` removed all four containers and both networks. The JSON-based mount-name lookup did not yield a usable name, so direct mount identity comparison before and after recreation remained unverified. The owner separately confirmed that `opsforge_sql_data` still existed after shutdown using `docker volume ls` and `docker volume inspect --format '{{.Name}}' opsforge_sql_data`. Incident persistence and post-shutdown volume retention both passed.
+
+This run establishes the proxied API path. Browser behavior, bootstrap on an empty volume, a measured readiness recovery time and an explicit migration rerun are outside the recorded evidence.
+
+### Owner Compose smoke test
+
+Run from the repository root in Windows PowerShell 5.1 or PowerShell 7 with Docker Desktop using Linux containers. Confirm `docker context show` selects the local Engine and `docker version` shows a Linux amd64 server. Check that the selected loopback port is free. Review and accept the [SQL Server container license](https://go.microsoft.com/fwlink/?linkid=857698) before setting the EULA flag. On first use, generate a private `.env` without printing its values. For an existing Compose volume, keep the matching `.env`.
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) {
+    @(
+        'OPSFORGE_SQL_ACCEPT_EULA=Y'
+        "OPSFORGE_SQL_SA_PASSWORD=Aa9-$([guid]::NewGuid().ToString('N'))"
+        "OPSFORGE_SQL_APP_PASSWORD=Aa9-$([guid]::NewGuid().ToString('N'))"
+        'OPSFORGE_WEB_PORT=8080'
+    ) | Set-Content -LiteralPath .env -Encoding Ascii
+}
+docker compose config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Compose configuration failed.' }
+docker compose up -d --build
+if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed.' }
+docker compose ps -a
+docker compose logs migrate
+```
+
+Expect SQL `healthy`, `migrate` exited with code `0`, and the migration log to confirm the app login check succeeded. With the default port, open `http://127.0.0.1:8080` and confirm the dashboard loads. Set `$base` to the actual published port if customized. Both health responses must be HTTP 200 with `status: healthy`. The default Compose build returns version `0.1.0` and both optional fields as JSON `null`.
+
+```powershell
+$base = 'http://127.0.0.1:8080'
+curl.exe -fsS -i --max-time 5 --retry 10 --retry-connrefused --retry-max-time 30 "$base/health/live"
+if ($LASTEXITCODE -ne 0) { throw 'API liveness did not become available.' }
+curl.exe -fsS -i --max-time 10 "$base/health/ready"
+curl.exe -fsS -i --max-time 10 "$base/api/version"
+
+$create = @{ title = 'Compose persistence check'; status = 'open' } | ConvertTo-Json
+$incident = Invoke-RestMethod -Method Post -Uri "$base/api/incidents" -ContentType 'application/json' -Body $create -TimeoutSec 10
+$incidentUrl = "$base/api/incidents/$($incident.id)"
+Invoke-RestMethod -Uri $incidentUrl -TimeoutSec 10
+$update = @{ title = 'Compose persistence check'; status = 'inProgress' } | ConvertTo-Json
+Invoke-RestMethod -Method Put -Uri $incidentUrl -ContentType 'application/json' -Body $update -TimeoutSec 10
+```
+
+Verify the correct ID and updated `inProgress` status. Stop SQL, check the outage and recreate only SQL. Liveness should stay HTTP 200 and readiness should return HTTP 503 with `status: unhealthy` during the outage. Wait for readiness to return HTTP 200 with `status: healthy`, then retrieve the same updated incident before deleting it.
+
+```powershell
+$beforeSql = docker compose ps -q sql
+$mountName = '{{range .Mounts}}{{if eq .Destination "/var/opt/mssql"}}{{.Name}}{{end}}{{end}}'
+$sqlVolume = docker inspect --format $mountName $beforeSql
+docker compose stop sql
+curl.exe -sS -i --max-time 10 "$base/health/live"
+curl.exe -sS -i --max-time 10 "$base/health/ready"
+docker compose up -d --no-deps --force-recreate --wait --wait-timeout 180 sql
+if ($LASTEXITCODE -ne 0) { throw 'SQL recreation failed.' }
+$afterSql = docker compose ps -q sql
+if (!$beforeSql -or !$afterSql -or $beforeSql -eq $afterSql) { throw 'Expected a new SQL container.' }
+if (!$sqlVolume -or (docker inspect --format $mountName $afterSql) -ne $sqlVolume) { throw 'Expected the original SQL volume.' }
+curl.exe -fsS -i --max-time 5 --retry 10 --retry-max-time 30 "$base/health/ready"
+if ($LASTEXITCODE -ne 0) { throw 'API readiness did not recover.' }
+Invoke-RestMethod -Uri $incidentUrl -TimeoutSec 10
+curl.exe -sS -i --max-time 10 -X DELETE $incidentUrl
+curl.exe -sS -i --max-time 10 $incidentUrl
+```
+
+Expect HTTP 204 for deletion and HTTP 404 when retrieving the deleted row. Before shutdown, verify that web has the only host binding and the host IP is `127.0.0.1`. API and SQL should have no port bindings. Confirm the named volume still exists after shutdown.
+
+```powershell
+foreach ($service in 'web', 'api', 'sql') {
+    $container = docker compose ps -q $service
+    docker inspect --format '{{.Name}} {{json .HostConfig.PortBindings}}' $container
+}
+docker compose down
+docker volume inspect --format '{{.Name}}' $sqlVolume
+```

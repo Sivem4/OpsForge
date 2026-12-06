@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phase 0 establishes the repository documentation and conventions. Phase 1 is complete and merged into main. Phases 2–12 describe the remaining delivery work. The [architecture](architecture.md) records approved principles, the proposed system, and deferred choices. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-2 are complete and merged into main. Phase 3 is accepted after owner runtime verification, with Git integration pending. The [architecture](architecture.md) records approved principles, the local topology, and proposed delivery. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -23,7 +23,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 2 · Containerization
 
-- **Status** — [Phase 2A API containerization](development.md#phase-2a-acceptance) is accepted. [Phase 2B frontend containerization](development.md#frontend-containerization) and [Phase 2C consolidated verification](development.md#phase-2-consolidated-verification) are accepted. Phase 2 is complete after the owner passed the final portable smoke test.
+- **Status** - Complete and merged into main. [Phase 2A API containerization](development.md#phase-2a-acceptance), [Phase 2B frontend containerization](development.md#frontend-containerization), and [Phase 2C consolidated verification](development.md#phase-2-consolidated-verification) were accepted after owner verification, including the final portable smoke test.
 - **Objective** — Build reproducible application images with a small runtime footprint.
 - **Deliverables** — Multi-stage API and Nginx frontend images, explicitly versioned base images, a controlled build context, minimal runtime images, and non-root application containers. Evaluate digest pinning and how base image updates will be reviewed.
 - **Acceptance criteria** — Build and smoke-test both images. Verify the runtime identities, inspect the build context and image contents, and show that the base image references are explicit.
@@ -32,9 +32,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 3 · Docker Compose and Container Networking
 
+- **Status** - Accepted after [owner Compose runtime verification](development.md#phase-3-acceptance). Owner commit and merge are pending.
 - **Objective** — Run a repeatable local stack with isolated services and durable data.
-- **Deliverables** — Compose orchestration, internal service networking, a named SQL Server volume, minimal host-exposed ports, and local secret handling with safe example configuration.
-- **Acceptance criteria** — Reach the application through its intended entry point, verify the published ports, confirm tracked files contain no real local credentials, and verify that data survives database container recreation with the volume retained.
+- **Deliverables** - Compose orchestration, an internal SQL Server network, a named SQL volume, loopback-only web publication, local secret configuration, and a separate EF migration service.
+- **Acceptance criteria** - Verify authenticated SQL health and migration completion, then exercise frontend and API health, version, and CRUD through the proxy. Confirm that only the frontend port is published, readiness recovers after SQL recreation and the incident survives on the existing volume.
 - **Learning objectives** — Practice service discovery, network isolation, port publishing, volume lifecycle, and local configuration.
 - **Dependencies** — Phases 1–2.
 

@@ -1,6 +1,6 @@
-# OpsForge architecture proposal
+# OpsForge architecture
 
-Phase 0 supplies repository documentation and conventions. The application, container topology, and delivery pipeline below are proposed future work. See the [roadmap](roadmap.md) for delivery and verification milestones.
+The application and its two images completed Phases 1 and 2. The local Compose topology passed [Phase 3 owner runtime verification](development.md#phase-3-acceptance). See the [roadmap](roadmap.md) for delivery and verification milestones.
 
 ## Approved principles
 
@@ -8,9 +8,9 @@ Phase 0 supplies repository documentation and conventions. The application, cont
 - Build each application image once per release and promote those same image digests from staging to production after verification and authorization.
 - Establish security and recovery controls when each phase introduces the relevant risk.
 
-## Proposed application architecture
+## Local application architecture
 
-Nginx serves the built React frontend and can route API requests to ASP.NET Core. Docker Compose runs the local stack over internal networks. The backend reaches SQL Server on the database network, and a named volume persists local database data across container replacement. The frontend entry point is the intended host-facing port.
+Nginx serves the React frontend and proxies same-origin requests to the `opsforge-api` alias on the `frontend` network. Only Nginx publishes a loopback host port. The API reaches `sql` on the internal `backend` network, which the Compose configuration makes available only to the API, SQL Server and the one-shot `migrate` service. The migration service creates the dedicated database, applies the EF migration script and grants the application login table-level CRUD permissions before the API starts. SQL Server stores its data on a named volume. See [local setup and verification](development.md#local-docker-compose-stack).
 
 ```mermaid
 flowchart TD
@@ -20,8 +20,8 @@ flowchart TD
         API["ASP.NET Core API"]
         Database["SQL Server"]
         Volume["Named database volume"]
-        Web -->|"Application network"| API
-        API -->|"Database network"| Database
+        Web -->|"frontend"| API
+        API -->|"backend"| Database
         Database --- Volume
     end
     Browser --> Web
@@ -54,7 +54,7 @@ The first real deployment requires an approved database migration strategy, basi
 ## Deferred decisions
 
 - Hosting for the first delivery environment and the production database strategy.
-- Migration execution, sequencing, and any database recovery mechanism.
+- Production migration execution, sequencing, and database recovery.
 - Application authentication and authorization or other access controls for a public demonstration.
 - Deployment identity, credential provisioning, and environment authorization mechanisms.
 - The frontend configuration mechanism, release metadata format, and rollback implementation details.
