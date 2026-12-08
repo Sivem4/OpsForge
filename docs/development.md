@@ -47,7 +47,7 @@ sqllocaldb info MSSQLLocalDB
 sqlcmd -S '(localdb)\MSSQLLocalDB' -E -C -d master -b -l 5 -Q 'SELECT 1 AS Ready;'
 ```
 
-`-C` and `TrustServerCertificate=True` are for this local setup. If LocalDB is unavailable, the API can use an approved SQL Server Developer or Express connection string. The Phase 1A SQL tests specifically require the local `MSSQLLocalDB` instance.
+`-C` and `TrustServerCertificate=True` are for this local setup. If LocalDB is unavailable, the API can use an approved SQL Server Developer or Express connection string. The current [automated SQL tests](#run-sql-server-integration-tests) use a separate temporary container.
 
 The app reads `ConnectionStrings:OpsForge`. The Development default targets `OpsForge_Dev`. For a local override, provide `ConnectionStrings__OpsForge` in the process environment or set the same key in ASP.NET Core User Secrets for the API project. Keep actual credentials out of source, shell transcripts, and shared output. The app opens its database connection when an operation needs it, including in Development.
 
@@ -62,32 +62,15 @@ dotnet ef database update --project $opsForgeApi --startup-project $opsForgeApi 
 if ($LASTEXITCODE -ne 0) { throw 'OpsForge_Dev migration failed.' }
 ```
 
-## Migrate the integration-test database and opt in
+## Run SQL Server integration tests
 
-Run this separately authorized procedure from the repository root. The SQL integration tests accept only the documented local instance and dedicated catalog, check the complete target configuration before connecting, and use their own connection string independent of the application settings. Test startup expects the schema to exist. The CRUD test deletes only its uniquely named records, and the constraint tests use transactions that roll back on disposal.
+Use an accessible Docker Engine running Linux amd64 containers and allow it to pull the Phase 3 SQL Server Developer image and the Testcontainers cleanup image. One xUnit class fixture starts SQL on a dynamically assigned port with a generated password. Each test case gets its own database with the existing EF Core migrations applied before its API host starts. Fixture disposal and the Testcontainers resource reaper remove temporary resources. The fixture takes its connection from the container, independent of application settings, LocalDB and Compose data. SQL startup has a three-minute cancellation budget and each database migration has a 45-second budget.
 
 ```powershell
-$opsForgeApi = 'src/OpsForge.Api/OpsForge.Api.csproj'
-$opsForgeTests = 'Server=(localdb)\MSSQLLocalDB;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True'
-dotnet ef database update --project $opsForgeApi --startup-project $opsForgeApi --no-build --connection $opsForgeTests -- --environment Development
-if ($LASTEXITCODE -ne 0) { throw 'OpsForge_Phase1Tests migration failed.' }
-
-$opsForgeSqlResults = Join-Path ([IO.Path]::GetTempPath()) "opsforge-sql-$([guid]::NewGuid())"
-$env:OPSFORGE_TEST_SQLSERVER = $opsForgeTests
-try {
-    dotnet test OpsForge.slnx --no-build --no-restore --filter 'Category=SqlServer' --results-directory $opsForgeSqlResults --logger 'trx;LogFileName=sql-server.trx'
-    if ($LASTEXITCODE -ne 0) { throw 'SQL Server integration tests failed.' }
-    [xml]$opsForgeTrx = Get-Content -Raw -LiteralPath (Join-Path $opsForgeSqlResults 'sql-server.trx') -ErrorAction Stop
-    $opsForgeCounters = $opsForgeTrx.TestRun.ResultSummary.Counters
-    if ([int]$opsForgeCounters.executed -ne 5 -or [int]$opsForgeCounters.passed -ne 5) {
-        throw "Expected 5 passing SQL Server tests. Inspect $opsForgeSqlResults."
-    }
-} finally {
-    Remove-Item Env:OPSFORGE_TEST_SQLSERVER -ErrorAction SilentlyContinue
-}
+dotnet test tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj --no-build --no-restore --filter 'Category=SqlServer' --results-directory TestResults/backend --logger 'trx;LogFileName=sql-server.trx' -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
-An unset `OPSFORGE_TEST_SQLSERVER` skips the SQL tests. The database-independent command excludes the SQL category. Its HTTP test host blocks database connections.
+Run the SQL filter after building the matching configuration. Docker and migration failures fail the SQL suite. Use `Category!=SqlServer` for a Docker-free run. The database-independent HTTP test host blocks SQL connections.
 
 ## Start and exercise the API
 
@@ -1315,3 +1298,47 @@ foreach ($service in 'web', 'api', 'sql') {
 docker compose down
 docker volume inspect --format '{{.Name}}' $sqlVolume
 ```
+
+## Continuous integration
+
+[OpsForge CI](../.github/workflows/ci.yml) runs for PRs targeting `main`, pushes to `main` and manual dispatches. A newer run cancels an older run for its event and PR or ref. Every job uses a separate `ubuntu-24.04` GitHub-hosted runner. Checkout is read-only with credential persistence disabled, and fork PRs use the `pull_request` event without repository secrets.
+
+| Job | Work | Outputs |
+| --- | --- | --- |
+| Backend | Locked .NET restore, Release build and separate database-independent and [SQL tests](#run-sql-server-integration-tests). | Two TRX reports. |
+| Frontend | Verify the pinned Node.js and npm versions, run `npm ci`, lint, Vitest and the type-checked production build. | Vitest JUnit report. |
+| Container builds | After both test jobs pass, validate Compose and build the API, web and migration images with their existing contexts. Inspect the platform, runtime user and entrypoint. | Images loaded into the job's Docker Engine and build logs. |
+| CI Gate | Reads all three required job results even when a dependency fails or is skipped. | Successful only if all three results are `success`. |
+
+Caches reuse NuGet downloads, npm downloads and BuildKit layers. The package caches use committed lockfiles and each image has a separate BuildKit cache scope. Cold runs still restore and build from locked inputs. Artifacts retain test evidence from a particular run for seven days, including failed test runs when reports were produced.
+
+### Local CI commands
+
+Run these from the repository root in PowerShell. Use [the existing toolchain versions](../global.json) and the frontend's [Node version](../src/OpsForge.Web/.nvmrc) and [npm requirement](../src/OpsForge.Web/package.json). The SQL test command needs Docker.
+
+```powershell
+dotnet restore OpsForge.slnx --configfile NuGet.Config --locked-mode -p:Configuration=Release
+dotnet build OpsForge.slnx --configuration Release --no-restore
+dotnet test tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj -c Release --no-build --no-restore --filter 'Category!=SqlServer' --results-directory TestResults/backend --logger 'trx;LogFileName=database-independent.trx' -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj -c Release --no-build --no-restore --filter 'Category=SqlServer' --results-directory TestResults/backend --logger 'trx;LogFileName=sql-server.trx' -- RunConfiguration.TreatNoTestsAsError=true
+
+Push-Location src/OpsForge.Web
+try {
+    node --version
+    npm.cmd --version
+    npm.cmd ci --include=dev
+    npm.cmd run lint
+    npm.cmd test -- --reporter=default --reporter=junit --outputFile.junit=../../TestResults/frontend/vitest.xml
+    npm.cmd run build
+} finally { Pop-Location }
+```
+
+The workflow's Compose step uses configuration-only fixture values with `docker compose --env-file .env.example config --quiet`. The three Docker builds and metadata checks are defined in the [workflow](../.github/workflows/ci.yml). That job checks packaging. The [Compose smoke test](#owner-compose-smoke-test) exercises local stack behavior separately.
+
+### First PR workflow acceptance
+
+1. After review, the owner pushes the Phase 4 branch and opens a PR to `main`. In **Actions → OpsForge CI**, check that **Backend** and **Frontend** start independently, **Container builds** succeeds after both, and **CI Gate** succeeds last. Confirm all five SQL tests ran and inspect the two TRX files and the JUnit file.
+2. On any failure, open the failing job, expand the failing step and download the available reports from the run summary. On a separate draft PR, introduce a deliberate test failure to demonstrate that **Container builds** is skipped and **CI Gate** fails. Close or correct the draft afterwards.
+3. In repository settings, configure a ruleset or branch protection for `main` that requires the **CI Gate** status check from GitHub Actions. Select the check name as displayed after the first run. A successful workflow supplies a check result. The repository rule enforces it at merge time.
+
+Phase 4 awaits GitHub-hosted acceptance. The agent can validate Compose configuration but cannot access the Docker Engine in its restricted environment. Testcontainers execution and image builds require an accessible Engine or the hosted workflow.

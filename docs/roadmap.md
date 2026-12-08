@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-2 are complete and merged into main. Phase 3 is accepted after owner runtime verification, with Git integration pending. The [architecture](architecture.md) records approved principles, the local topology, and proposed delivery. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-3 are complete and merged into main. Phase 4 is implemented and awaiting CI acceptance. The [architecture](architecture.md) records approved principles, the local topology, and proposed delivery. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -32,7 +32,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 3 · Docker Compose and Container Networking
 
-- **Status** - Accepted after [owner Compose runtime verification](development.md#phase-3-acceptance). Owner commit and merge are pending.
+- **Status** - Complete and merged into main after [owner Compose runtime verification](development.md#phase-3-acceptance).
 - **Objective** — Run a repeatable local stack with isolated services and durable data.
 - **Deliverables** - Compose orchestration, an internal SQL Server network, a named SQL volume, loopback-only web publication, local secret configuration, and a separate EF migration service.
 - **Acceptance criteria** - Verify authenticated SQL health and migration completion, then exercise frontend and API health, version, and CRUD through the proxy. Confirm that only the frontend port is published, readiness recovers after SQL recreation and the incident survives on the existing volume.
@@ -41,6 +41,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 4 · Continuous Integration
 
+- **Status** - Implemented. [First PR workflow acceptance](development.md#first-pr-workflow-acceptance) is pending.
 - **Objective** — Verify changes consistently on pull requests.
 - **Deliverables** — GitHub Actions for builds and tests, including integration tests with Testcontainers. Use the selected SDK and Node.js versions, `npm ci`, and deterministic NuGet restoration with locked mode where applicable. Define a controlled dependency update process. Use least-privilege workflow permissions and isolate untrusted pull requests from secrets and privileged jobs.
 - **Acceptance criteria** — Demonstrate passing and intentionally failing PR checks. Verify that automated restores honor committed dependency inputs. Verify that untrusted PR jobs cannot access repository or environment secrets, use the automatically provided `GITHUB_TOKEN` with only the minimum required read-only permissions, and cannot execute privileged deployment or publication operations.
