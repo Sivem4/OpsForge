@@ -27,6 +27,10 @@ flowchart TD
     Browser --> Web
 ```
 
+## Continuous integration
+
+GitHub Actions verifies pull requests to `main`, pushes to `main` and manually dispatched runs. Backend and frontend verification run in parallel on separate GitHub-hosted Ubuntu runners. The backend integration fixture owns a temporary SQL Server instance. The container job builds API, web and migration images after both test jobs succeed. `CI Gate` requires all three job results to be successful. See the [CI workflow and acceptance procedure](development.md#continuous-integration).
+
 ## Proposed delivery lifecycle
 
 GitHub Actions verifies the change, then builds the application images. Images that pass the publication scan are stored in GitHub Container Registry (GHCR) and identified by digest. An authorized deployment uses those digests on staging. Production promotion depends on successful verification and its own authorization. Azure Container Apps is the future cloud target for the same delivery model.

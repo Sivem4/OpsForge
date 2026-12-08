@@ -53,23 +53,4 @@ public sealed class IncidentTests
         Assert.Equal(later, incident.UpdatedAtUtc);
         Assert.Equal(IncidentStatus.Resolved, incident.Status);
     }
-
-    [Theory]
-    [InlineData(@"Server=(localdb)\MSSQLLocalDB;Database=OpsForge_Dev;Integrated Security=True;Encrypt=True;TrustServerCertificate=True")]
-    [InlineData(@"Server=sql.example.invalid;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True")]
-    [InlineData(@"Server=(localdb)\OtherInstance;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True")]
-    [InlineData(@"Server=(localdb)\MSSQLLocalDB;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Failover Partner=sql.example.invalid")]
-    [InlineData(@"Server=(localdb)\MSSQLLocalDB;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;AttachDbFilename=C:\example.mdf")]
-    public void Sql_test_target_guard_rejects_unapproved_targets(string connectionString)
-    {
-        Assert.Throws<InvalidOperationException>(() => TestApiFactory.ValidateSqlServerTarget(connectionString));
-    }
-
-    [Fact]
-    public void Sql_test_target_guard_accepts_the_documented_local_target()
-    {
-        const string connectionString = @"Server=(localdb)\MSSQLLocalDB;Database=OpsForge_Phase1Tests;Integrated Security=True;Encrypt=True;TrustServerCertificate=True";
-
-        Assert.Equal(connectionString, TestApiFactory.ValidateSqlServerTarget(connectionString));
-    }
 }

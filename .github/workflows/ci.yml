@@ -1,0 +1,181 @@
+name: OpsForge CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opsforge-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            src/OpsForge.Api/packages.lock.json
+            tests/OpsForge.Api.Tests/packages.lock.json
+      - name: Restore locked solution dependencies
+        run: dotnet restore OpsForge.slnx --configfile NuGet.Config --locked-mode -p:Configuration=Release
+      - name: Build solution
+        id: build
+        run: dotnet build OpsForge.slnx --configuration Release --no-restore
+      - name: Run database-independent tests
+        run: >-
+          dotnet test tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj --configuration Release --no-build --no-restore
+          --filter 'Category!=SqlServer' --results-directory TestResults/backend --logger 'trx;LogFileName=database-independent.trx'
+          -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Run SQL Server integration tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          dotnet test tests/OpsForge.Api.Tests/OpsForge.Api.Tests.csproj --configuration Release --no-build --no-restore
+          --filter 'Category=SqlServer' --results-directory TestResults/backend --logger 'trx;LogFileName=sql-server.trx'
+          -- RunConfiguration.TreatNoTestsAsError=true
+      - name: Upload backend test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-results
+          path: TestResults/backend/*.trx
+          retention-days: 7
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/OpsForge.Web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/OpsForge.Web/.nvmrc
+          cache: npm
+          cache-dependency-path: src/OpsForge.Web/package-lock.json
+      - name: Verify Node.js and npm
+        run: |
+          node --version
+          npm --version
+          test "$(node --version)" = "v$(cat .nvmrc)"
+          test "$(npm --version)" = "$(node -p 'require("./package.json").devEngines.packageManager.version')"
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+      - name: Lint
+        run: npm run lint
+      - name: Run frontend tests
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=../../TestResults/frontend/vitest.xml
+      - name: Type-check and build frontend
+        run: npm run build
+      - name: Upload frontend test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-test-results
+          path: TestResults/frontend/vitest.xml
+          retention-days: 7
+
+  containers:
+    name: Container builds
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose configuration
+        env:
+          OPSFORGE_SQL_ACCEPT_EULA: 'Y'
+          OPSFORGE_SQL_SA_PASSWORD: Ci-ConfigOnly-Sa
+          OPSFORGE_SQL_APP_PASSWORD: Ci-ConfigOnly-App
+        run: docker compose --env-file .env.example config --quiet
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build API image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/OpsForge.Api/Dockerfile
+          platforms: linux/amd64
+          tags: opsforge-ci-api:verify
+          load: true
+          push: false
+          cache-from: type=gha,scope=opsforge-ci-api
+          cache-to: type=gha,scope=opsforge-ci-api,mode=max,ignore-error=true
+      - name: Build web image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/OpsForge.Web
+          file: src/OpsForge.Web/Dockerfile
+          platforms: linux/amd64
+          tags: opsforge-ci-web:verify
+          load: true
+          push: false
+          cache-from: type=gha,scope=opsforge-ci-web
+          cache-to: type=gha,scope=opsforge-ci-web,mode=max,ignore-error=true
+      - name: Build migration image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/migrations/Dockerfile
+          platforms: linux/amd64
+          tags: opsforge-ci-migrate:verify
+          load: true
+          push: false
+          cache-from: type=gha,scope=opsforge-ci-migrate
+          cache-to: type=gha,scope=opsforge-ci-migrate,mode=max,ignore-error=true
+      - name: Verify local image metadata
+        shell: bash
+        run: |
+          check_image() {
+            local image="$1" expected="$2" actual
+            actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{json .Config.Entrypoint}}' "$image")
+            printf '%s: %s\n' "$image" "$actual"
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'Unexpected metadata for %s (expected %s)\n' "$image" "$expected" >&2
+              return 1
+            fi
+          }
+          check_image opsforge-ci-api:verify 'linux/amd64 1654 ["dotnet","OpsForge.Api.dll"]'
+          check_image opsforge-ci-web:verify 'linux/amd64 101 ["/docker-entrypoint.sh"]'
+          check_image opsforge-ci-migrate:verify 'linux/amd64 mssql ["/bin/sh","/opt/opsforge/init.sh"]'
+          for image in opsforge-ci-api:verify opsforge-ci-web:verify; do
+            test "$(docker image inspect --format '{{json .Config.ExposedPorts}}' "$image")" = '{"8080/tcp":{}}'
+          done
+
+  ci-gate:
+    name: CI Gate
+    needs: [backend, frontend, containers]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every verification job to succeed
+        shell: pwsh
+        env:
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          CONTAINERS_RESULT: ${{ needs.containers.result }}
+        run: |
+          Write-Output "backend=$env:BACKEND_RESULT frontend=$env:FRONTEND_RESULT containers=$env:CONTAINERS_RESULT"
+          if ($env:BACKEND_RESULT -cne 'success' -or $env:FRONTEND_RESULT -cne 'success' -or $env:CONTAINERS_RESULT -cne 'success') {
+            Write-Error 'Every verification job must succeed.'
+            exit 1
+          }

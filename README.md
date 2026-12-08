@@ -39,6 +39,8 @@ Phase 1C was accepted after final code review, all 28 frontend automated tests p
 
 **Phase 3 is accepted.** The owner verified the [local Docker Compose stack](docs/development.md#local-docker-compose-stack), including SQL migrations, incident CRUD through Nginx, readiness recovery and data persistence across SQL container recreation. See the [Phase 3 acceptance record](docs/development.md#phase-3-acceptance).
 
+Phase 4 introduces [continuous integration](docs/development.md#continuous-integration) for backend tests with temporary SQL Server, frontend checks and the three container builds. The `CI Gate` check combines their results. Phase 4 is awaiting its first GitHub-hosted CI acceptance run.
+
 ## License
 
 OpsForge is released under the [MIT License](LICENSE).
