@@ -838,9 +838,9 @@ function Confirm-OpsForgeRuntime($ImageInfo, $Run, [string]$ContainerId) {
 
     $runtimes = @(Invoke-OpsForgeDocker exec $ContainerId dotnet --list-runtimes)
     $sdks = @(Invoke-OpsForgeDocker exec $ContainerId dotnet --list-sdks)
-    if (!($runtimes -match '^Microsoft\.NETCore\.App 10\.0\.15 ') -or
-        !($runtimes -match '^Microsoft\.AspNetCore\.App 10\.0\.15 ') -or $sdks.Count -ne 0) {
-        throw 'Expected .NET and ASP.NET Core 10.0.15 runtimes and no installed SDK.'
+    if (!($runtimes -match '^Microsoft\.NETCore\.App 10\.0\.16 ') -or
+        !($runtimes -match '^Microsoft\.AspNetCore\.App 10\.0\.16 ') -or $sdks.Count -ne 0) {
+        throw 'Expected .NET and ASP.NET Core 10.0.16 runtimes and no installed SDK.'
     }
 
     $appFiles = @(Invoke-OpsForgeDocker exec $ContainerId ls -1A /app)
@@ -1078,7 +1078,7 @@ Write-OpsEvidence 'run.json' $run
 Write-OpsEvidence 'cleanup.json' ([pscustomobject]@{ status = 'not-started' })
 
 $nodeBase = 'docker.io/library/node:24.18.0-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d'
-$nginxBase = 'ghcr.io/nginx/nginx-unprivileged:1.30.8-alpine-slim@sha256:bb9e3d088ffe714630d4b7bc8f76dd27dd905b24c4436819069555db5fd81e00'
+$nginxBase = 'ghcr.io/nginx/nginx-unprivileged:1.30.9-alpine-slim@sha256:169b069632fc542f6cee7a4bc7df2c50c27364faa26df14a0fbff44ea2092607'
 Invoke-OpsDocker buildx imagetools inspect $nodeBase
 Invoke-OpsDocker buildx imagetools inspect $nginxBase
 
@@ -1147,7 +1147,7 @@ To reproduce the accepted owner run on the same existing images:
 ```powershell
 powershell.exe -NoProfile -File .\scripts\verification\Test-FrontendContainer.ps1 `
     -FrontendImage 'opsforge-web:phase2b-d5ee887aa8a849209a9965330347a222' `
-    -ExpectedFrontendImageId 'sha256:b63c6e68501d87a992a76e6e0d4ae04481cfc21a6884659c4f1f64f6e78e5406' `
+    -ExpectedFrontendImageId 'sha256:b63c6e68501d87a992a76e6e0d4ae04481cfc21a6884659c4f1f64f6e78e5406' -ExpectedNginxVersion '1.30.8' `
     -ApiImage 'opsforge-api:phase2a-smoke' `
     -ExpectedApiImageId 'sha256:9a850eae6aba686efcabfff2c0310c08b3f123b852e1a13ad6408525347600d6' `
     -ExpectedApiVersion '0.1.0' -ExpectedCommitSha '0123456789abcdef0123456789abcdef01234567' `
@@ -1206,7 +1206,13 @@ Only `web` publishes a port, by default `127.0.0.1:8080`. Set `OPSFORGE_WEB_PORT
 
 The ignored `.env` stores two different passwords. Use 16–128 ASCII letters, digits, underscores or hyphens for the app password so it can be used safely in both the SQL batch and the connection string. Use strong passwords that satisfy SQL Server password policy. The API receives the `opsforge_app` login, with `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `dbo.Incidents`. It can connect to `OpsForgeCompose` for readiness. Only SQL and the one-shot `migrate` service receive the `sa` password. Docker inspection and anyone with equivalent Engine access can read container environment values. Avoid printing the resolved `docker compose config` or dumping container environments. Use `docker compose config --quiet` to validate configuration. The SQL connection is encrypted and trusts the local self-signed SQL certificate within this Compose setup. Use validated certificates and managed secrets for any future deployment.
 
-SQL health executes `SELECT 1` over an authenticated connection using the image's `/opt/mssql-tools18/bin/sqlcmd`. The SQL pin is `2022-CU27-GDR2-ubuntu-22.04` (engine `16.0.4315.2`) with a registry digest. Update the pin in both `compose.yaml` and the migration Dockerfile when reviewing SQL image updates. The migration image builds an idempotent script from the existing EF Core migrations with the pinned SDK and `dotnet-ef`, after a locked project restore. The final job uses the same SQL image and its client tools. Keep its build-context allowlist aligned with new production source and shared build inputs.
+SQL health executes `SELECT 1` over an authenticated connection using the database image's `/opt/mssql-tools18/bin/sqlcmd`. Compose pins SQL Server 2022 CU27 GDR2 (engine `16.0.4315.2`). Review and scan this database service independently of the three release images.
+
+On December 10, 2026, Trivy 0.77.0 found 80 policy-blocking occurrences in that SQL Server image. The linux/amd64 CU28 GDR1 candidate (engine `16.0.4335.5`, digest `sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff`) still had four, all CVE-2026-136270 in glibc packages. Keep SQL internal to the local stack. A database image update requires a reviewed scan and a compatibility test on a separate volume.
+
+The migration build generates idempotent SQL from the existing EF Core migrations using the pinned SDK, locked restore and local `dotnet-ef`. Its Ubuntu 24.04 runtime installs Microsoft's ODBC Driver 18 and ODBC-based `sqlcmd` from the official Noble amd64 packages. BuildKit verifies the two package hashes and mounts the installers only for the installation step. Building accepts the Microsoft client package EULAs. The separate SQL Server license setting still controls the database service. The job runs as `mssql` (UID 10001) and uses the existing initialization script. Keep the migration build-context allowlist aligned with production source and shared build inputs.
+
+For release image maintenance, review the pinned Ubuntu archive snapshot alongside each base image. Both Noble runtime stages install the fixed glibc packages from that snapshot. The Nginx runtime pins the three BusyBox packages from Alpine's signed v3.24 repository. If an exact package is retired, review its replacement and rescan the candidate before merging. The trusted-main publication gate enforces the same Trivy policy on the transferred images.
 
 On stack startup, `migrate` waits for healthy SQL, creates `OpsForgeCompose` if absent, applies pending migrations and verifies the app login. The API waits for that job to exit successfully. The login is created on first use and retains its password on subsequent runs. Keep `.env` aligned with an existing volume and plan any password rotation explicitly. For an explicit repeat, with a matching volume and one migration job at a time, run `docker compose run --rm --build migrate`. Inspect `docker compose logs migrate` if startup is blocked. Correct the cause and rerun with the same volume. Stop API writes and back up any data you intend to keep before applying future schema changes.
 

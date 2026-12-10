@@ -22,7 +22,12 @@ RUN dotnet publish src/OpsForge.Api/OpsForge.Api.csproj \
     -p:OpsForgeCommitSha="$OPSFORGE_COMMIT_SHA" \
     -p:OpsForgeBuildTimestampUtc="$OPSFORGE_BUILD_TIMESTAMP_UTC"
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+RUN apt-get update --error-on=any --snapshot 20261210T000000Z \
+    && apt-get install -y --no-install-recommends --snapshot 20261210T000000Z \
+       libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 ENV ASPNETCORE_ENVIRONMENT=Production \
