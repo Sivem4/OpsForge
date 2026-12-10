@@ -207,16 +207,71 @@ jobs:
           RELEASE_CREATED: ${{ steps.release.outputs.created }}
           APP_VERSION: ${{ steps.release.outputs.version }}
         run: |
-          container=$(docker run --pull never --detach --publish 127.0.0.1::8080 --cap-drop ALL \
+          container=''
+          # Invoked by the EXIT trap.
+          # shellcheck disable=SC2329
+          cleanup() {
+            local status=$1
+            if [[ -n "$container" ]]; then
+              if (( status != 0 )); then
+                timeout 5s docker container inspect --format \
+                  'status={{.State.Status}} running={{.State.Running}} exitCode={{.State.ExitCode}} oomKilled={{.State.OOMKilled}}' \
+                  "$container" >&2 || true
+                timeout 5s docker logs --tail 80 "$container" >&2 || true
+              fi
+              timeout 5s docker rm --force "$container" >/dev/null || true
+            fi
+            exit "$status"
+          }
+          trap 'cleanup "$?"' EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          container=$(docker create --pull never --publish 127.0.0.1::8080 --cap-drop ALL \
              --security-opt no-new-privileges opsforge-ci-api:verify)
-          trap 'docker rm --force "$container" >/dev/null' EXIT
-          address=$(docker port "$container" 8080/tcp)
+          docker start "$container" >/dev/null
+          address=$(timeout 5s docker port "$container" 8080/tcp)
           [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
-          version_json=$(curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 4 \
-             --retry 10 --retry-connrefused --retry-max-time 30 "http://$address/api/version")
-          jq -e --arg version "$APP_VERSION" --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" \
-             '.version == $version and .commitSha == $commit and .buildTimestampUtc == $created' <<< "$version_json" >/dev/null
-          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+          deadline=$((SECONDS + 30))
+          last_status=1
+          while (( SECONDS < deadline )); do
+            remaining=$((deadline - SECONDS))
+            if (( remaining <= 0 )); then break; fi
+            running=$(timeout "${remaining}s" docker container inspect --format '{{.State.Running}}' "$container")
+            if [[ "$running" != true ]]; then
+              echo '::error::API container stopped before version verification completed.'
+              exit "$last_status"
+            fi
+
+            remaining=$((deadline - SECONDS))
+            if (( remaining <= 0 )); then break; fi
+            request_timeout=$((remaining < 4 ? remaining : 4))
+            if version_json=$(curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 \
+              --max-time "$request_timeout" "http://$address/api/version"); then
+              if jq -se --arg version "$APP_VERSION" --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" \
+                'length == 1 and (.[0] | .version == $version and .commitSha == $commit and .buildTimestampUtc == $created)' \
+                <<< "$version_json" >/dev/null; then
+                echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+                exit 0
+              else
+                status=$?
+                echo '::error::API response did not contain the expected release metadata.'
+                exit "$status"
+              fi
+            else
+              last_status=$?
+            fi
+
+            # Retry transport failures only while the container is still starting.
+            case "$last_status" in
+              7|28|52|55|56) ;;
+              *) exit "$last_status" ;;
+            esac
+            if (( SECONDS < deadline )); then sleep 1; fi
+          done
+          echo '::error::API version endpoint did not become available within 30 seconds.'
+          exit "$last_status"
       - name: Export verified release images
         id: export
         if: ${{ steps.release.outputs.created != '' }}
