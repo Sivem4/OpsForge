@@ -52,6 +52,10 @@ param(
     [ValidateRange(1, 65535)]
     [int]$HostPort = 18082,
 
+    [Parameter(ParameterSetName = 'Verify')]
+    [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')]
+    [string]$ExpectedNginxVersion = '1.30.9',
+
     [Parameter(Mandatory = $true, ParameterSetName = 'Recover')]
     [ValidateNotNullOrEmpty()]
     [string]$RecoverFrom
@@ -673,7 +677,7 @@ function Confirm-OpsRuntime($Web) {
     $workers = @($processes | Where-Object role -CEQ 'worker')
 
     $version = Invoke-OpsDocker exec $id sh -c 'nginx -v 2>&1'
-    Assert-Ops ($version -ceq 'nginx version: nginx/1.30.8') "Unexpected Nginx version: $version."
+    Assert-Ops ($version -ceq "nginx version: nginx/$ExpectedNginxVersion") "Unexpected Nginx version: $version."
     Invoke-OpsDocker exec $id sh -c 'test -w /tmp && ! command -v node && ! command -v npm'
     $config = @(Invoke-OpsDocker exec $id nginx -T)
     [IO.File]::WriteAllLines((Join-Path $evidence 'nginx-effective.conf.txt'), [string[]]$config)

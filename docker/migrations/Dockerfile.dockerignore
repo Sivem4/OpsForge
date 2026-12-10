@@ -35,3 +35,5 @@ src/OpsForge.Api/Operations/**
 docker/**
 !docker/migrations/
 !docker/migrations/init.sh
+!docker/migrations/ubuntu-packages.lock
+!docker/migrations/fetch-ubuntu-packages.sh

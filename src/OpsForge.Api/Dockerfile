@@ -22,7 +22,20 @@ RUN dotnet publish src/OpsForge.Api/OpsForge.Api.csproj \
     -p:OpsForgeCommitSha="$OPSFORGE_COMMIT_SHA" \
     -p:OpsForgeBuildTimestampUtc="$OPSFORGE_BUILD_TIMESTAMP_UTC"
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+# The pinned glibc packages are both in noble-security/main.
+RUN printf '%s\n' 'Types: deb' \
+       'URIs: https://snapshot.ubuntu.com/ubuntu/20261210T000000Z/' \
+       'Suites: noble-security' 'Components: main' \
+       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' 'Snapshot: no' \
+       > /etc/apt/sources.list.d/ubuntu.sources \
+    && printf '%s\n' 'Acquire::Retries "3";' 'Acquire::https::Timeout "20";' \
+       > /etc/apt/apt.conf.d/80opsforge-acquire \
+    && apt-get update --error-on=any \
+    && apt-get install -y --no-install-recommends \
+       libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 ENV ASPNETCORE_ENVIRONMENT=Production \
