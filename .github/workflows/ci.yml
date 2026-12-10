@@ -96,11 +96,38 @@ jobs:
     name: Container builds
     needs: [backend, frontend]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
+    outputs:
+      transfer-id: ${{ steps.transfer.outputs.artifact-id }}
+      release: ${{ steps.export.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Resolve release metadata
+        id: release
+        if: >-
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+              && github.event.deleted == false
+              && github.event.repository.fork == false && github.event.repository.full_name == github.repository }}
+        shell: bash
+        run: |
+          revision=$(git rev-parse HEAD)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ && "$revision" == "$GITHUB_SHA" ]]
+          version=$(python3 -c 'from xml.etree import ElementTree as ET; print(ET.parse("src/OpsForge.Api/OpsForge.Api.csproj").findtext("./PropertyGroup/Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)*$ ]]
+          created=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            echo "created=$created"
+            echo "version=$version"
+            echo 'labels<<EOF'
+            echo "org.opencontainers.image.source=$source"
+            echo "org.opencontainers.image.revision=$revision"
+            echo "org.opencontainers.image.created=$created"
+            echo "org.opencontainers.image.version=$version"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
       - name: Validate Compose configuration
         env:
           OPSFORGE_SQL_ACCEPT_EULA: 'Y'
@@ -109,34 +136,46 @@ jobs:
         run: docker compose --env-file .env.example config --quiet
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build API image
+        id: build-api
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: src/OpsForge.Api/Dockerfile
           platforms: linux/amd64
           tags: opsforge-ci-api:verify
+          labels: ${{ steps.release.outputs.labels }}
+          provenance: false
+          build-args: |
+            OPSFORGE_COMMIT_SHA=${{ steps.release.outputs.created != '' && github.sha || '' }}
+            OPSFORGE_BUILD_TIMESTAMP_UTC=${{ steps.release.outputs.created }}
           load: true
           push: false
           cache-from: type=gha,scope=opsforge-ci-api
           cache-to: type=gha,scope=opsforge-ci-api,mode=max,ignore-error=true
       - name: Build web image
+        id: build-web
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src/OpsForge.Web
           file: src/OpsForge.Web/Dockerfile
           platforms: linux/amd64
           tags: opsforge-ci-web:verify
+          labels: ${{ steps.release.outputs.labels }}
+          provenance: false
           load: true
           push: false
           cache-from: type=gha,scope=opsforge-ci-web
           cache-to: type=gha,scope=opsforge-ci-web,mode=max,ignore-error=true
       - name: Build migration image
+        id: build-migrate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/migrations/Dockerfile
           platforms: linux/amd64
           tags: opsforge-ci-migrate:verify
+          labels: ${{ steps.release.outputs.labels }}
+          provenance: false
           load: true
           push: false
           cache-from: type=gha,scope=opsforge-ci-migrate
@@ -160,6 +199,74 @@ jobs:
             test "$(docker image inspect --format '{{json .Config.ExposedPorts}}' "$image")" = '{"8080/tcp":{}}'
           done
 
+      - name: Verify release version from the running API image
+        id: version
+        if: ${{ steps.release.outputs.created != '' }}
+        shell: bash
+        env:
+          RELEASE_CREATED: ${{ steps.release.outputs.created }}
+          APP_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          container=$(docker run --pull never --detach --publish 127.0.0.1::8080 --cap-drop ALL \
+             --security-opt no-new-privileges opsforge-ci-api:verify)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          version_json=$(curl --noproxy '*' --fail --silent --show-error --connect-timeout 2 --max-time 4 \
+             --retry 10 --retry-connrefused --retry-max-time 30 "http://$address/api/version")
+          jq -e --arg version "$APP_VERSION" --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" \
+             '.version == $version and .commitSha == $commit and .buildTimestampUtc == $created' <<< "$version_json" >/dev/null
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Export verified release images
+        id: export
+        if: ${{ steps.release.outputs.created != '' }}
+        shell: bash
+        env:
+          RELEASE_CREATED: ${{ steps.release.outputs.created }}
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          API_CONFIG: ${{ fromJSON(steps.build-api.outputs.metadata)['containerimage.config.digest'] }}
+          WEB_CONFIG: ${{ fromJSON(steps.build-web.outputs.metadata)['containerimage.config.digest'] }}
+          MIGRATE_CONFIG: ${{ fromJSON(steps.build-migrate.outputs.metadata)['containerimage.config.digest'] }}
+        run: |
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          declare -A configs=([api]="$API_CONFIG" [web]="$WEB_CONFIG" [migrate]="$MIGRATE_CONFIG")
+          images='{}'
+          for role in api web migrate; do
+            config="${configs[$role]}"
+            [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+            image=$(docker image inspect "opsforge-ci-$role:verify")
+            jq -e --arg source "$source" --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" --arg version "$APP_VERSION" \
+               '.[0].Config.Labels | .["org.opencontainers.image.source"] == $source
+              and .["org.opencontainers.image.revision"] == $commit
+              and .["org.opencontainers.image.created"] == $created
+              and .["org.opencontainers.image.version"] == $version' <<< "$image" >/dev/null
+            fingerprint=$(jq -cS '.[0] | [.Os, .Architecture, .Config, .RootFS.Layers]' <<< "$image" | sha256sum | cut -d ' ' -f1)
+            images=$(jq -c --arg role "$role" --arg config "$config" --arg fingerprint "$fingerprint" \
+               '.[$role] = {configDigest: $config, fingerprint: $fingerprint}' <<< "$images")
+          done
+
+          mkdir -p "$RUNNER_TEMP/opsforge-transfer"
+          archive="$RUNNER_TEMP/opsforge-transfer/images.tar.gz"
+          docker save opsforge-ci-api:verify opsforge-ci-web:verify opsforge-ci-migrate:verify | gzip -1 > "$archive"
+          echo "Compressed image archive: $(wc -c < "$archive") bytes"
+          archive_hash=$(sha256sum "$archive" | cut -d ' ' -f1)
+          release=$(jq -cn --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" --arg source "$source" \
+             --arg version "$APP_VERSION" --arg runId "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+             --arg archive "$archive_hash" --argjson images "$images" \
+             '{commitSha: $commit, buildTimestampUtc: $created, source: $source, applicationVersion: $version,
+              runId: $runId, runAttempt: $attempt, archiveSha256: $archive, images: $images}')
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Upload temporary release images
+        id: transfer
+        if: ${{ steps.release.outputs.created != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opsforge-transfer/images.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   ci-gate:
     name: CI Gate
     needs: [backend, frontend, containers]
@@ -179,3 +286,202 @@ jobs:
             Write-Error 'Every verification job must succeed.'
             exit 1
           }
+
+  publish:
+    name: Publish release images
+    needs: [ci-gate, containers]
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && github.event.deleted == false
+          && github.event.repository.fork == false && github.event.repository.full_name == github.repository
+          && needs.ci-gate.result == 'success' && needs.containers.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      packages: write
+    env:
+      RELEASE: ${{ needs.containers.outputs.release }}
+      TRANSFER_ID: ${{ needs.containers.outputs.transfer-id }}
+    steps:
+      - name: Require this run and attempt's build outputs
+        shell: bash
+        run: |
+          if ! [[ "$TRANSFER_ID" =~ ^[1-9][0-9]*$ ]] ||
+            ! jq -e --arg runId "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg commit "$GITHUB_SHA" \
+               --arg source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" '
+              .runId == $runId and .runAttempt == $attempt and .commitSha == $commit and .source == $source
+              and (.applicationVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+([+-][A-Za-z0-9.-]+)*$"))
+              and (.buildTimestampUtc | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+              and (.archiveSha256 | test("^[0-9a-f]{64}$"))
+              and (.images | keys == ["api", "migrate", "web"])
+              and all(.images[]; (.configDigest | test("^sha256:[0-9a-f]{64}$"))
+                and (.fingerprint | test("^[0-9a-f]{64}$")))' <<< "$RELEASE" >/dev/null; then
+            echo '::error::Release images must be built in this run and attempt. Rerun all jobs.'
+            exit 1
+          fi
+      - name: Download exact image transfer artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.containers.outputs.transfer-id }}
+          path: ${{ runner.temp }}/opsforge-transfer
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Load and verify the transferred images
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/opsforge-transfer/images.tar.gz"
+          printf '%s  %s\n' "$(jq -er .archiveSha256 <<< "$RELEASE")" "$archive" | sha256sum --check
+          docker load --input "$archive"
+          rm -- "$archive"
+          for role in api web migrate; do
+            expected=$(jq -er --arg role "$role" '.images[$role].fingerprint' <<< "$RELEASE")
+            actual=$(docker image inspect "opsforge-ci-$role:verify" \
+               | jq -cS '.[0] | [.Os, .Architecture, .Config, .RootFS.Layers]' | sha256sum | cut -d ' ' -f1)
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::Loaded image $role does not match the verified build."
+              exit 1
+            fi
+          done
+      - name: Install pinned Trivy
+        shell: bash
+        run: |
+          directory="$RUNNER_TEMP/opsforge-trivy"
+          mkdir -p "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+             https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+             --output "$directory/trivy.tar.gz"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$directory/trivy.tar.gz" \
+             | sha256sum --check
+          tar -xzf "$directory/trivy.tar.gz" -C "$directory" trivy
+          echo "$directory" >> "$GITHUB_PATH"
+      - name: Scan release images and enforce publication policy
+        id: scan
+        shell: bash
+        run: |
+          reports="$RUNNER_TEMP/opsforge-scans"
+          mkdir -p "$reports"
+          blocked=0
+          for role in api web migrate; do
+            report="$reports/$role.json"
+            if ! trivy image --image-src docker --scanners vuln --format json --list-all-pkgs=true --output "$report" \
+               --timeout 5m --exit-code 0 "opsforge-ci-$role:verify"; then
+              echo "::error::Trivy did not complete the $role scan."
+              blocked=1
+              continue
+            fi
+            if ! count=$(jq -se '
+              def nonblank: type == "string" and test("\\S");
+              def valid_vulnerability:
+                type == "object" and (.VulnerabilityID | nonblank)
+                and (.Severity | IN("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"))
+                and (if has("FixedVersion") then (.FixedVersion | . == "" or nonblank) else true end);
+              def scanned_os_packages:
+                .Class == "os-pkgs" and (.Type | nonblank)
+                and (.Packages | type == "array" and length > 0
+                  and all(.[]; type == "object" and (.Name | nonblank) and (.Version | nonblank)));
+
+              select(length == 1) | .[0]
+              | select(.SchemaVersion == 2 and .ArtifactType == "container_image"
+                and (.Results | type == "array" and length > 0)
+                and all(.Results[]; type == "object" and (.Target | nonblank)
+                  and (if has("Vulnerabilities") then (.Vulnerabilities | type == "array" and all(.[]; valid_vulnerability))
+                    else true end))
+                and any(.Results[]; scanned_os_packages))
+              | [.Results[] | (.Vulnerabilities // [])[]
+                  | select(.Severity == "CRITICAL" or (.Severity == "HIGH" and ((.FixedVersion // "") | length > 0)))]
+              | length' "$report"); then
+              echo "::error::The $role vulnerability report is invalid."
+              blocked=1
+              continue
+            fi
+            if [[ "$count" != 0 ]]; then
+              echo "::error::$role has $count vulnerabilities that block publication. See $role.json."
+              blocked=1
+            fi
+          done
+          exit "$blocked"
+      - name: Upload vulnerability reports
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-scans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opsforge-scans/*.json
+          retention-days: 7
+      - name: Publish and verify the registry digests
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          [[ "$owner" =~ ^[a-z0-9][a-z0-9-]*$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          # A pull-only token can be refused before a package exists. Check with publisher scope.
+          for role in api web migrate; do
+            package="$owner/opsforge-$role"
+            bearer=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GHCR_TOKEN" | curl --config - \
+              --fail --silent --show-error --max-time 20 --get --data-urlencode 'service=ghcr.io' \
+              --data-urlencode "scope=repository:$package:pull,push" https://ghcr.io/token \
+              | jq -er '(.token // .access_token) | select(type == "string" and length > 0)')
+            status=$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl --config - \
+              --silent --show-error --max-time 20 --head --output /dev/null --write-out '%{http_code}' \
+              --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://ghcr.io/v2/$package/manifests/$tag")
+            unset bearer
+            case "$status" in
+              404) ;;
+              200) echo "::error::Release tag already exists: ghcr.io/$package:$tag"; exit 1 ;;
+              *) echo "::error::Could not establish tag availability for ghcr.io/$package:$tag (HTTP $status)."; exit 1 ;;
+            esac
+          done
+
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+
+          images='{}'
+          raw="$RUNNER_TEMP/opsforge-registry-manifest.json"
+          for role in api web migrate; do
+            repository="ghcr.io/$owner/opsforge-$role"
+            ref="$repository:$tag"
+            docker tag "opsforge-ci-$role:verify" "$ref"
+            docker push --platform linux/amd64 "$ref"
+            docker buildx imagetools inspect --raw "$ref" > "$raw"
+            digest="sha256:$(sha256sum "$raw" | cut -d ' ' -f1)"
+            pinned="$repository@$digest"
+            docker buildx imagetools inspect --raw "$pinned" | cmp -- "$raw" -
+            config=$(jq -er --arg role "$role" '.images[$role].configDigest' <<< "$RELEASE")
+            jq -e --arg config "$config" '.schemaVersion == 2
+              and (.mediaType == "application/vnd.oci.image.manifest.v1+json"
+                or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
+              and .config.digest == $config and (.layers | length > 0)' "$raw" >/dev/null
+            images=$(jq -c --arg role "$role" --arg repository "$repository" --arg tag "$tag" --arg ref "$pinned" \
+               '.[$role] = {repository: $repository, tag: $tag, reference: $ref}' <<< "$images")
+            echo "Verified $ref as $pinned"
+          done
+
+          jq -e --argjson images "$images" '{
+            schemaVersion: 1, applicationVersion, commitSha, buildTimestampUtc, runId, runAttempt,
+            platform: "linux/amd64", images: $images
+          } | select(.images | keys == ["api", "migrate", "web"])' <<< "$RELEASE" > "$RUNNER_TEMP/release-manifest.json"
+      - name: Upload release manifest
+        id: manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-manifest.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summarize the published release
+        shell: bash
+        env:
+          MANIFEST_URL: ${{ steps.manifest.outputs.artifact-url }}
+        run: |
+          {
+            echo "### Published OpsForge release"
+            jq -r '"Version: \(.applicationVersion) · Commit: \(.commitSha) · Build: \(.buildTimestampUtc) · Platform: \(.platform)",
+              "", (.images | to_entries[] | "- \(.key): \(.value.reference) (tag: \(.value.tag))")' "$RUNNER_TEMP/release-manifest.json"
+            echo
+            echo "[Release manifest]($MANIFEST_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"

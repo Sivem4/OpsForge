@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-3 are complete and merged into main. Phase 4 is implemented and awaiting CI acceptance. The [architecture](architecture.md) records approved principles, the local topology, and proposed delivery. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-4 are merged into main. Phase 5 is implemented and awaiting remote publication acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -41,7 +41,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 4 · Continuous Integration
 
-- **Status** - Implemented. [First PR workflow acceptance](development.md#first-pr-workflow-acceptance) is pending.
+- **Status** - Merged into main. The [first owner CI run](development.md#continuous-integration) passed all four verification jobs.
 - **Objective** — Verify changes consistently on pull requests.
 - **Deliverables** — GitHub Actions for builds and tests, including integration tests with Testcontainers. Use the selected SDK and Node.js versions, `npm ci`, and deterministic NuGet restoration with locked mode where applicable. Define a controlled dependency update process. Use least-privilege workflow permissions and isolate untrusted pull requests from secrets and privileged jobs.
 - **Acceptance criteria** — Demonstrate passing and intentionally failing PR checks. Verify that automated restores honor committed dependency inputs. Verify that untrusted PR jobs cannot access repository or environment secrets, use the automatically provided `GITHUB_TOKEN` with only the minimum required read-only permissions, and cannot execute privileged deployment or publication operations.
@@ -50,9 +50,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 5 · Artifact Management and Container Registry
 
+- **Status** - Implemented. [First GHCR publication](development.md#first-publication-acceptance) is pending.
 - **Objective** — Publish traceable, immutable application artifacts.
-- **Deliverables** — Publish commit-linked images to GitHub Container Registry after baseline vulnerability scanning with Trivy. The initial policy blocks publication if a scan fails, reports any Critical vulnerability, or reports a High vulnerability with a published fix. Record other findings for follow-up.
-- **Acceptance criteria** — Verify that the publication gate blocks disallowed or failed scan results and that both allowed images can be traced from a commit and retrieved by digest.
+- **Deliverables** - Publish commit-linked API, web and migration images to GHCR after baseline Trivy scanning. A failed scan, any Critical vulnerability or a High vulnerability with a published fix blocks publication. Reports retain the other findings. A release manifest records all three verified digests.
+- **Acceptance criteria** - Verify that PRs skip publication, the scan gate rejects disallowed or failed results, and all three published images can be traced to one commit and retrieved by digest.
 - **Learning objectives** — Understand registry permissions, tags, digests, and the role of scanning before publication.
 - **Dependencies** — Phases 2 and 4.
 

@@ -1341,4 +1341,32 @@ The workflow's Compose step uses configuration-only fixture values with `docker 
 2. On any failure, open the failing job, expand the failing step and download the available reports from the run summary. On a separate draft PR, introduce a deliberate test failure to demonstrate that **Container builds** is skipped and **CI Gate** fails. Close or correct the draft afterwards.
 3. In repository settings, configure a ruleset or branch protection for `main` that requires the **CI Gate** status check from GitHub Actions. Select the check name as displayed after the first run. A successful workflow supplies a check result. The repository rule enforces it at merge time.
 
-Phase 4 awaits GitHub-hosted acceptance. The agent can validate Compose configuration but cannot access the Docker Engine in its restricted environment. Testcontainers execution and image builds require an accessible Engine or the hosted workflow.
+The owner reported a successful first GitHub Actions run in 8m 26s with five artifacts. Backend ran in 1m 9s, Frontend in 33s, Container builds in 6m 55s and CI Gate in 12s. This records the visible job results and artifact count. Individual report contents, an intentional failure run and branch protection settings were outside that evidence.
+
+## Container releases
+
+GHCR is the registry at `ghcr.io`. It stores three image repositories under the lowercase repository owner, `opsforge-api`, `opsforge-web` and `opsforge-migrate`. Each release uses the tag `sha-<full-commit>-<run-id>-<attempt>` on all three. A tag is a movable name. Consume `repository@sha256:...` from the release manifest for a specific registry manifest. Docker's local image identity depends on its image store. The Buildx configuration digest hashes the image configuration, which includes the layer DiffIDs. The registry manifest digest hashes the manifest bytes, which reference that configuration and the registry layers.
+
+PRs and manual runs execute CI without publishing. For a trusted `main` push, Container builds captures one commit and UTC timestamp for the API build arguments. All three images get the same OCI source, revision, created and application version labels. The job checks `/api/version` on the release API image and exports the already verified images with `docker save`. The publish job downloads only the artifact ID emitted by that run and attempt, checks its archive checksum, loads it and compares the loaded platform, image config and root filesystem fingerprints. This avoids rebuilding on the second runner. Archive compression, upload and download increase the duration of a main run. The temporary archive expires after one day. The single-platform Docker exporter and push carry the image and labels. BuildKit provenance, SBOM attestations and signatures are outside this release format.
+
+Trivy scans all three loaded images for OS and library vulnerabilities before GHCR login. Publication fails if any scan fails, any Critical is reported or any High has a fixed version. Full JSON results, including findings that do not block publication, are kept for seven days when available. Coverage depends on Trivy's detection and vulnerability databases at scan time. Broader supply-chain checks and an exception policy remain later work.
+
+Only **Publish release images** receives `packages: write`. It authenticates to GHCR with the job's automatically provided `GITHUB_TOKEN` and checks all three tag names for availability before pushing. If the registry cannot confirm availability, publication stops. Tags use the run and attempt to avoid collisions between workflow runs. The job hashes the stored registry manifests, resolves each digest-pinned reference again and checks its configuration digest against Buildx. Take the manifest artifact as the release record only after the publish job succeeds. It identifies the version, source commit, build time, run and attempt, platform and three verified image references. The artifact expires after 30 days under the applicable repository retention policy. The images have a separate package lifecycle.
+
+A rerun must use **Re-run all jobs** so the producer and publisher use the new attempt. A failed or cancelled publication can leave some tags uploaded. It produces no completed release record, and a new attempt uses different tags. Retain or remove remnants according to the owner's package policy. `CI Gate` continues to report verification independently.
+
+### First publication acceptance
+
+1. Open a PR to `main` and verify the four Phase 4 jobs behave as before and **Publish release images** is skipped. Confirm that a failed CI gate leaves publication skipped.
+2. After owner review and merge, open **Actions → OpsForge CI** for the `main` push. Verify the API version check, image transfer and identity checks, Trivy policy, the three GHCR digests and the **Publish release images** conclusion. If a scan blocks publication, review the scan artifact and update the affected dependency or base image under a separate change before retrying.
+3. Download `opsforge-release-<run-id>-<attempt>` from the successful run. Check version, SHA and UTC timestamp against the run and pull the three references on an authorized Docker host:
+
+```powershell
+$release = Get-Content -Raw -LiteralPath .\release-manifest.json | ConvertFrom-Json
+foreach ($image in $release.images.PSObject.Properties.Value) {
+    docker pull --platform $release.platform $image.reference
+    if ($LASTEXITCODE -ne 0) { throw "Pull failed for $($image.reference)" }
+}
+```
+
+Find the packages under the owner's GitHub **Packages** tab. The `org.opencontainers.image.source` label links each image to this repository. For an existing package without Actions access, a package admin can grant it to the repository in package settings. New GHCR packages default to private. Use an authorized pull for private packages. An owner who intentionally wants anonymous pulls can open each package's settings and change visibility in the Danger Zone. Review the intended visibility first. [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Package access and visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
