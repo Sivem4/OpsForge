@@ -274,21 +274,29 @@ jobs:
           exit "$last_status"
       - name: Export verified release images
         id: export
-        if: ${{ steps.release.outputs.created != '' }}
+        if: >-
+          ${{ success() && steps.release.outputs.created != ''
+              && steps.build-api.outcome == 'success' && steps.build-web.outcome == 'success'
+              && steps.build-migrate.outcome == 'success' && steps.version.outcome == 'success' }}
         shell: bash
         env:
           RELEASE_CREATED: ${{ steps.release.outputs.created }}
           APP_VERSION: ${{ steps.version.outputs.version }}
-          API_CONFIG: ${{ fromJSON(steps.build-api.outputs.metadata)['containerimage.config.digest'] }}
-          WEB_CONFIG: ${{ fromJSON(steps.build-web.outputs.metadata)['containerimage.config.digest'] }}
-          MIGRATE_CONFIG: ${{ fromJSON(steps.build-migrate.outputs.metadata)['containerimage.config.digest'] }}
+          API_METADATA: ${{ steps.build-api.outputs.metadata }}
+          WEB_METADATA: ${{ steps.build-web.outputs.metadata }}
+          MIGRATE_METADATA: ${{ steps.build-migrate.outputs.metadata }}
         run: |
           source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          declare -A configs=([api]="$API_CONFIG" [web]="$WEB_CONFIG" [migrate]="$MIGRATE_CONFIG")
+          declare -A metadata=([api]="$API_METADATA" [web]="$WEB_METADATA" [migrate]="$MIGRATE_METADATA")
           images='{}'
           for role in api web migrate; do
-            config="${configs[$role]}"
-            [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+            if ! config=$(jq -ser '
+              select(length == 1) | .[0] | objects
+              | .["containerimage.config.digest"] | strings
+              | select(test("\\Asha256:[0-9a-f]{64}\\z"))' <<< "${metadata[$role]}" 2>/dev/null); then
+              echo "::error::Build metadata for $role is missing, malformed, or lacks a valid image config digest."
+              exit 1
+            fi
             image=$(docker image inspect "opsforge-ci-$role:verify")
             jq -e --arg source "$source" --arg commit "$GITHUB_SHA" --arg created "$RELEASE_CREATED" --arg version "$APP_VERSION" \
                '.[0].Config.Labels | .["org.opencontainers.image.source"] == $source

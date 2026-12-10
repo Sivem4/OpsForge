@@ -23,8 +23,16 @@ RUN dotnet publish src/OpsForge.Api/OpsForge.Api.csproj \
     -p:OpsForgeBuildTimestampUtc="$OPSFORGE_BUILD_TIMESTAMP_UTC"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
-RUN apt-get update --error-on=any --snapshot 20261210T000000Z \
-    && apt-get install -y --no-install-recommends --snapshot 20261210T000000Z \
+# The pinned glibc packages are both in noble-security/main.
+RUN printf '%s\n' 'Types: deb' \
+       'URIs: https://snapshot.ubuntu.com/ubuntu/20261210T000000Z/' \
+       'Suites: noble-security' 'Components: main' \
+       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' 'Snapshot: no' \
+       > /etc/apt/sources.list.d/ubuntu.sources \
+    && printf '%s\n' 'Acquire::Retries "3";' 'Acquire::https::Timeout "20";' \
+       > /etc/apt/apt.conf.d/80opsforge-acquire \
+    && apt-get update --error-on=any \
+    && apt-get install -y --no-install-recommends \
        libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
     && rm -rf /var/lib/apt/lists/*
 
