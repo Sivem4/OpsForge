@@ -35,23 +35,24 @@ GitHub Actions verifies pull requests to `main`, pushes to `main` and manually d
 
 A trusted push to `main` builds the API, web and migration images once. Container builds verifies the same images that leave the runner in a short-lived archive. After `CI Gate` succeeds, the publication job checks the archive and loaded image identities, scans the images, pushes them to GHCR and verifies the registry digests. The release manifest becomes available after all three pushes and digest checks succeed. See [container releases](development.md#container-releases) for the trust boundary and acceptance procedure.
 
-## Proposed deployment lifecycle
+## Deployment lifecycle
 
-An authorized future deployment will use the three digest-pinned references from one GHCR release manifest on staging. Production promotion will require successful verification and its own authorization. Azure Container Apps is the future cloud target for the same delivery model.
+CI establishes that the code and image builds pass verification. Continuous Delivery takes a successfully published release and checks that its exact artifacts can run together. The staging verification job consumes the manifest artifact ID emitted by publication in the same trusted run and attempt. It validates release identity, pulls each image by digest and compares its registry identity and OCI labels with that manifest. The Compose project runs on the GitHub-hosted runner and is removed after verification.
 
 ```mermaid
 flowchart TD
     Git["Git change"] --> CI["GitHub Actions verification"]
     CI --> Build["Build images once and scan"]
     Build -->|"Scan policy passes"| Registry["GHCR image digests"]
-    Registry --> Staging["Authorized staging deployment"]
+    Registry --> Staging["Temporary Compose deployment by digest"]
     Staging --> Check{"Deployment checks pass?"}
-    Check -->|"Yes"| Approval["Production authorization"]
-    Approval --> Production["Promote the same digests"]
-    Check -->|"No"| Recovery["Stop promotion and follow recovery procedure"]
+    Check -->|"Yes"| Accepted["Report deployment verification success"]
+    Check -->|"No"| Rejected["Report failure and Compose service state"]
 ```
 
-Build-once, deploy-many keeps the tested application artifact intact as it moves between environments. Track the originating Git commit and the digest of each image. Supply environment-specific configuration at deployment or runtime. For the frontend, a relative API path such as `/api` with Nginx reverse proxy routing is one candidate. The configuration mechanism should let environments change without unnecessarily rebuilding the frontend image.
+Build once, deploy many keeps the application image intact across environments. The release manifest supplies image identity. Deployment supplies project name, loopback port and database credentials. Nginx uses relative API routes, so those settings require no frontend rebuild. SQL health gates database initialization and migrations, and the API starts after the migrator succeeds. The smoke check runs through Nginx and verifies that rerunning migrations preserves an existing incident.
+
+The staging check uses a fresh SQL volume and removes it with the temporary project. Local deployments can retain their isolated data and manually select a prior trusted manifest. The operator must assess schema compatibility before reusing a volume with a different release. Persistent staging, production promotion policy, automated rollback, Azure and broader diagnostics are future work. See the [deployment procedure](development.md#deploy-a-published-release).
 
 ## Public access and deployment safety
 
@@ -65,4 +66,4 @@ The first real deployment requires an approved database migration strategy, basi
 - Production migration execution, sequencing, and database recovery.
 - Application authentication and authorization or other access controls for a public demonstration.
 - Deployment identity, credential provisioning, and environment authorization mechanisms.
-- The frontend configuration mechanism, release metadata format, and rollback implementation details.
+- Environment-specific frontend settings beyond the relative API routes and the automated rollback design.

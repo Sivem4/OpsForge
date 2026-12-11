@@ -41,7 +41,9 @@ Phase 1C was accepted after final code review, all 28 frontend automated tests p
 
 Phase 4 is merged. The owner's first [continuous integration](docs/development.md#continuous-integration) run passed Backend, Frontend, Container builds and CI Gate.
 
-Phase 5 adds [GHCR release publication](docs/development.md#container-releases) after a successful CI gate on `main`. The publication job scans and verifies all three images and records their digest-pinned references in a release manifest. The first remote publication is pending.
+The owner confirmed the first successful [Phase 5 GHCR release publication](docs/development.md#container-releases). The publication job scans and verifies all three images and records their digest-pinned references in a release manifest.
+
+Phase 6 adds [digest-based delivery verification](docs/development.md#deploy-a-published-release) in a temporary GitHub-hosted Compose environment. The same manifest can deploy the release on a local Docker Engine. Runtime acceptance of the new delivery job is pending.
 
 ## License
 

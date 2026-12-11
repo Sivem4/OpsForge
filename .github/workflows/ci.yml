@@ -362,6 +362,8 @@ jobs:
     timeout-minutes: 35
     permissions:
       packages: write
+    outputs:
+      manifest-id: ${{ steps.manifest.outputs.artifact-id }}
     env:
       RELEASE: ${{ needs.containers.outputs.release }}
       TRANSFER_ID: ${{ needs.containers.outputs.transfer-id }}
@@ -548,3 +550,61 @@ jobs:
             echo
             echo "[Release manifest]($MANIFEST_URL)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  staging-verification:
+    name: Verify published release in temporary staging
+    needs: publish
+    if: >-
+      ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && github.event.deleted == false
+          && github.event.repository.fork == false && github.event.repository.full_name == github.repository
+          && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require this publication's manifest artifact ID
+        shell: bash
+        env:
+          MANIFEST_ID: ${{ needs.publish.outputs.manifest-id }}
+        run: |
+          if ! [[ "$MANIFEST_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Successful publication did not supply a manifest artifact ID.'
+            exit 1
+          fi
+      - name: Download the exact release manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.publish.outputs.manifest-id }}
+          path: ${{ runner.temp }}/opsforge-staging-release
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Authenticate for read-only GHCR pulls
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Deploy and verify published digests
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          ./scripts/deployment/Deploy-OpsForgeRelease.ps1 -Mode CiSmoke -Repository $env:GITHUB_REPOSITORY `
+            -Manifest (Join-Path $env:RUNNER_TEMP 'opsforge-staging-release/release-manifest.json') -AcceptSqlEula
+      - name: Clean up temporary staging if interrupted
+        if: ${{ always() }}
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          try {
+            ./scripts/deployment/Deploy-OpsForgeRelease.ps1 -Mode CiCleanup -Repository $env:GITHUB_REPOSITORY `
+              -Manifest (Join-Path $env:RUNNER_TEMP 'opsforge-staging-release/release-manifest.json')
+          } finally {
+            docker logout ghcr.io
+            if ($LASTEXITCODE -ne 0) { throw 'Could not clear the GHCR login.' }
+          }

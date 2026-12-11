@@ -1,0 +1,90 @@
+services:
+  web:
+    platform: linux/amd64
+    image: "${OPSFORGE_DEPLOY_WEB_IMAGE:?Run the deployment script}"
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${OPSFORGE_DEPLOY_PORT:?Run the deployment script}:8080"
+    networks:
+      - frontend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    platform: linux/amd64
+    image: "${OPSFORGE_DEPLOY_API_IMAGE:?Run the deployment script}"
+    pull_policy: never
+    environment:
+      ConnectionStrings__OpsForge: "Server=tcp:sql,1433;Database=OpsForgeCompose;User ID=opsforge_app;Password=${OPSFORGE_DEPLOY_SQL_APP_PASSWORD:?Run the deployment script};Encrypt=True;TrustServerCertificate=True"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf 'GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          IFS= read -r status <&3;
+          [[ "$$status" == 'HTTP/1.1 200 '* ]]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks:
+      frontend:
+        aliases:
+          - opsforge-api
+      backend: {}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  sql:
+    platform: linux/amd64
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd
+    pull_policy: never
+    environment:
+      ACCEPT_EULA: "${OPSFORGE_DEPLOY_SQL_ACCEPT_EULA:?Accept the SQL Server license first}"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${OPSFORGE_DEPLOY_SQL_SA_PASSWORD:?Run the deployment script}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          SQLCMDPASSWORD="$${MSSQL_SA_PASSWORD}" /opt/mssql-tools18/bin/sqlcmd
+          -S tcp:127.0.0.1,1433 -d master -U sa -C -b -l 3 -t 3 -Q 'SET NOCOUNT ON; SELECT 1;' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    volumes:
+      - sql_data:/var/opt/mssql
+    networks:
+      - backend
+
+  migrate:
+    platform: linux/amd64
+    image: "${OPSFORGE_DEPLOY_MIGRATE_IMAGE:?Run the deployment script}"
+    pull_policy: never
+    environment:
+      OPSFORGE_SQL_SA_PASSWORD: "${OPSFORGE_DEPLOY_SQL_SA_PASSWORD:?Run the deployment script}"
+      OPSFORGE_SQL_APP_PASSWORD: "${OPSFORGE_DEPLOY_SQL_APP_PASSWORD:?Run the deployment script}"
+    depends_on:
+      sql:
+        condition: service_healthy
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:
+    internal: true
+
+volumes:
+  sql_data:
