@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directories:
+      - /src/OpsForge.Api
+      - /tests/OpsForge.Api.Tests
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+  - package-ecosystem: npm
+    directory: /src/OpsForge.Web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+  - package-ecosystem: docker
+    directories:
+      - /src/OpsForge.Api
+      - /src/OpsForge.Web
+      - /docker/migrations
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3

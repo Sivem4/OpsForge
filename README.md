@@ -45,7 +45,9 @@ The owner confirmed the first successful [Phase 5 GHCR release publication](docs
 
 Phase 6 passed owner verification for [digest-based delivery](docs/development.md#deploy-a-published-release) in local and temporary GitHub-hosted Compose environments.
 
-Phase 7 adds a [Last Known Good rollback drill](docs/development.md#verify-deployment-and-rollback) using two explicit published releases. Local and hosted runtime acceptance is pending.
+Both local [Phase 7 rollback scenarios](docs/development.md#verify-deployment-and-rollback) passed with published releases. Hosted rollback acceptance remains pending.
+
+Phase 8 adds [software supply chain checks](docs/security.md), image SBOMs and release attestations. Hosted verification is pending.
 
 ## License
 

@@ -40,6 +40,7 @@ permissions:
   actions: read
   contents: read
   packages: read
+  attestations: read
 
 jobs:
   drill:
@@ -53,6 +54,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Confirm trusted publication provenance
         id: provenance
         shell: pwsh
@@ -99,6 +101,7 @@ jobs:
       - name: Run both isolated deployment scenarios
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           BASELINE_RUN: ${{ inputs.baseline_run }}
           BASELINE_ATTEMPT: ${{ inputs.baseline_attempt }}
           BASELINE_SHA: ${{ steps.provenance.outputs.baseline-sha }}
@@ -109,9 +112,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $baseline = Join-Path $env:RUNNER_TEMP 'opsforge-rollback-baseline/release-manifest.json'
           $candidate = Join-Path $env:RUNNER_TEMP 'opsforge-rollback-candidate/release-manifest.json'
-          $read = './scripts/deployment/Read-ReleaseManifest.ps1'
-          $null = & $read -Path $baseline -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:BASELINE_SHA -ExpectedRunId $env:BASELINE_RUN -ExpectedRunAttempt $env:BASELINE_ATTEMPT
-          $null = & $read -Path $candidate -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:CANDIDATE_SHA -ExpectedRunId $env:CANDIDATE_RUN -ExpectedRunAttempt $env:CANDIDATE_ATTEMPT
+          $verify = './scripts/security/Verify-ReleaseProvenance.ps1'
+          & $verify -Manifest $baseline -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:BASELINE_SHA -ExpectedRunId $env:BASELINE_RUN -ExpectedRunAttempt $env:BASELINE_ATTEMPT -AllowLegacy
+          & $verify -Manifest $candidate -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:CANDIDATE_SHA -ExpectedRunId $env:CANDIDATE_RUN -ExpectedRunAttempt $env:CANDIDATE_ATTEMPT -AllowLegacy
+          Remove-Item Env:GH_TOKEN
           & ./scripts/deployment/Invoke-OpsForgeRollbackDrill.ps1 -BaselineManifest $baseline -CandidateManifest $candidate -Repository $env:GITHUB_REPOSITORY -ReportDirectory (Join-Path $env:RUNNER_TEMP 'opsforge-rollback-results') -ApproveSchemaCompatibility -AcceptSqlEula
       - name: Upload rollback outcomes
         if: always()
