@@ -37,7 +37,7 @@ ADD --checksum=sha256:c739ba71614ca757ff8946d1c5723725c326720906b410daee155ce79f
 ADD --checksum=sha256:d7c3496c1ff3fd38a455c44ae966b2938acc91d082e12bed809b07960687cedb \
     https://packages.microsoft.com/ubuntu/24.04/prod/pool/main/m/mssql-tools18/mssql-tools18_18.7.1.1-1_amd64.deb /mssql-tools18.deb
 
-FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runtime
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
 # Mount installers only for the offline APT transaction.
 RUN --network=none \
     --mount=type=bind,from=ubuntu-packages,source=/packages,target=/tmp/ubuntu-packages \
