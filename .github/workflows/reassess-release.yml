@@ -1,0 +1,124 @@
+name: Reassess published release vulnerabilities
+
+on:
+  schedule:
+    - cron: '27 4 * * 2'
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Trusted main publication run ID
+        type: string
+        required: true
+      release_attempt:
+        description: Publication run attempt
+        type: string
+        required: true
+      release_artifact:
+        description: Exact release manifest artifact ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+  attestations: read
+
+jobs:
+  reassess:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && !github.event.repository.fork
+          && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select and authenticate a published release
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+          RELEASE_ATTEMPT: ${{ inputs.release_attempt }}
+          RELEASE_ARTIFACT: ${{ inputs.release_artifact }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $options = @{ Repository = $env:GITHUB_REPOSITORY; RepositoryId = $env:REPOSITORY_ID }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $options += @{ RunId = $env:RELEASE_RUN; Attempt = $env:RELEASE_ATTEMPT; ArtifactId = $env:RELEASE_ARTIFACT }
+          }
+          $release = ./scripts/security/Select-PublishedRelease.ps1 @options
+          "run=$($release.RunId)" >> $env:GITHUB_OUTPUT
+          "attempt=$($release.Attempt)" >> $env:GITHUB_OUTPUT
+          "artifact=$($release.ArtifactId)" >> $env:GITHUB_OUTPUT
+          "sha=$($release.CommitSha)" >> $env:GITHUB_OUTPUT
+      - name: Download the exact manifest artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.release.outputs.artifact }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.release.outputs.run }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/opsforge-reassessment
+      - name: Authenticate for read-only GHCR access
+        id: login
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Verify release identity and required signatures
+        id: images
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ steps.release.outputs.run }}
+          RELEASE_ATTEMPT: ${{ steps.release.outputs.attempt }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Join-Path $env:RUNNER_TEMP 'opsforge-reassessment/release-manifest.json'
+          $options = @{ Repository = $env:GITHUB_REPOSITORY; ExpectedCommitSha = $env:RELEASE_SHA; ExpectedRunId = $env:RELEASE_RUN; ExpectedRunAttempt = $env:RELEASE_ATTEMPT }
+          ./scripts/security/Verify-ReleaseProvenance.ps1 -Manifest $manifest @options -AllowLegacy
+          $release = ./scripts/deployment/Read-ReleaseManifest.ps1 -Path $manifest @options
+          foreach ($role in 'api', 'web', 'migrate') {
+            "$role=$($release.Images[$role])" >> $env:GITHUB_OUTPUT
+          }
+      - name: Install pinned Trivy
+        run: bash scripts/security/install-trivy.sh
+      - name: Reassess registry digests with a fresh vulnerability database
+        id: scan
+        shell: bash
+        env:
+          API: ${{ steps.images.outputs.api }}
+          WEB: ${{ steps.images.outputs.web }}
+          MIGRATE: ${{ steps.images.outputs.migrate }}
+        run: |
+          evidence="$RUNNER_TEMP/opsforge-reassessment"
+          status=0
+          bash scripts/security/scan-images.sh remote "$evidence" "$API" "$WEB" "$MIGRATE" || status=$?
+          case "$status" in
+            0) outcome=passed ;;
+            1) outcome=policy-blocked ;;
+            *) outcome=scanner-or-evidence-failure ;;
+          esac
+          jq -n --arg outcome "$outcome" '{schemaVersion: 1, outcome: $outcome}' > "$evidence/assessment.json"
+          printf '### Vulnerability reassessment\n\n- Outcome: %s\n- API: %s\n- Web: %s\n- Migrator: %s\n' \
+            "$outcome" "$API" "$WEB" "$MIGRATE" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload reassessment evidence
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-reassessment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opsforge-reassessment/*.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clear GHCR authentication
+        if: ${{ always() && steps.login.outcome == 'success' }}
+        run: docker logout ghcr.io

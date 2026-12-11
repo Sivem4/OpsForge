@@ -1421,6 +1421,8 @@ The separate SQL Server image keeps the accepted development digest. Its package
 
 ## Verify deployment and rollback
 
+The owner passed both local scenarios on published GHCR releases after the Phase 7 merge. The hosted drill has separate pending acceptance. See the [security policy](security.md#release-identity-and-provenance) for verifying newer releases and selecting a historical baseline.
+
 Choose a **Last Known Good** baseline whose publication came from trusted `main`, whose exact digest set passed staging verification, and whose application and schema behavior you have reviewed. Choose a distinct candidate from a successful trusted publication. Use the actual release manifests and check the commit, run, attempt and artifact in GitHub Actions. Retain the manifests and their registry digests while you need to recover those releases.
 
 Review the two releases for compatibility against the shared database, including application behavior, data invariants and configuration. The drill requires matching SHA-256 hashes for `migrations.sql` and `init.sh` extracted from the two verified migrator images. This proves the matching-artifact condition. Application/schema compatibility also requires human review. For a schema-changing rollout use an expand-contract strategy where feasible. Make additive changes first, keep both versions compatible during the transition, move data and traffic, then remove obsolete structures after the rollback window. Before operating on real data, plan consistent backups, verify restoration and define what data could be lost. Switching application digests leaves schema and data changes in place.

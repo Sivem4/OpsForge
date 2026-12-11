@@ -92,6 +92,33 @@ jobs:
           path: TestResults/frontend/vitest.xml
           retention-days: 7
 
+  source-security:
+    name: Locked dependencies and tracked secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test report validation and release security policy
+        run: python3 -B -m unittest discover -s scripts/security -v
+      - name: Test attestation policy and release selection
+        shell: pwsh
+        run: ./scripts/security/Test-ReleaseSecurity.ps1
+      - name: Install pinned Trivy
+        run: bash scripts/security/install-trivy.sh
+      - name: Check locked packages and tracked secrets
+        id: scan
+        run: bash scripts/security/scan-source.sh "$RUNNER_TEMP/opsforge-source-security"
+      - name: Upload source security reports
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-source-security
+          path: ${{ runner.temp }}/opsforge-source-security/*.json
+          retention-days: 7
+
   containers:
     name: Container builds
     needs: [backend, frontend]
@@ -332,7 +359,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [backend, frontend, containers]
+    needs: [backend, frontend, containers, source-security]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -343,9 +370,11 @@ jobs:
           BACKEND_RESULT: ${{ needs.backend.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           CONTAINERS_RESULT: ${{ needs.containers.result }}
+          SOURCE_SECURITY_RESULT: ${{ needs.source-security.result }}
         run: |
-          Write-Output "backend=$env:BACKEND_RESULT frontend=$env:FRONTEND_RESULT containers=$env:CONTAINERS_RESULT"
-          if ($env:BACKEND_RESULT -cne 'success' -or $env:FRONTEND_RESULT -cne 'success' -or $env:CONTAINERS_RESULT -cne 'success') {
+          Write-Output "backend=$env:BACKEND_RESULT frontend=$env:FRONTEND_RESULT containers=$env:CONTAINERS_RESULT source-security=$env:SOURCE_SECURITY_RESULT"
+          if ($env:BACKEND_RESULT -cne 'success' -or $env:FRONTEND_RESULT -cne 'success' -or
+              $env:CONTAINERS_RESULT -cne 'success' -or $env:SOURCE_SECURITY_RESULT -cne 'success') {
             Write-Error 'Every verification job must succeed.'
             exit 1
           }
@@ -359,15 +388,30 @@ jobs:
           && github.event.repository.fork == false && github.event.repository.full_name == github.repository
           && needs.ci-gate.result == 'success' && needs.containers.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     permissions:
+      contents: read
       packages: write
+      id-token: write
+      attestations: write
     outputs:
       manifest-id: ${{ steps.manifest.outputs.artifact-id }}
     env:
       RELEASE: ${{ needs.containers.outputs.release }}
       TRANSFER_ID: ${{ needs.containers.outputs.transfer-id }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require public repository support for attestations
+        shell: bash
+        env:
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          if [[ "$VISIBILITY" != public ]]; then
+            echo '::error::Phase 8 publication requires public-repository artifact attestations.'
+            exit 1
+          fi
       - name: Require this run and attempt's build outputs
         shell: bash
         run: |
@@ -408,63 +452,12 @@ jobs:
             fi
           done
       - name: Install pinned Trivy
-        shell: bash
-        run: |
-          directory="$RUNNER_TEMP/opsforge-trivy"
-          mkdir -p "$directory"
-          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
-             https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
-             --output "$directory/trivy.tar.gz"
-          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$directory/trivy.tar.gz" \
-             | sha256sum --check
-          tar -xzf "$directory/trivy.tar.gz" -C "$directory" trivy
-          echo "$directory" >> "$GITHUB_PATH"
+        run: bash scripts/security/install-trivy.sh
       - name: Scan release images and enforce publication policy
         id: scan
-        shell: bash
-        run: |
-          reports="$RUNNER_TEMP/opsforge-scans"
-          mkdir -p "$reports"
-          blocked=0
-          for role in api web migrate; do
-            report="$reports/$role.json"
-            if ! trivy image --image-src docker --scanners vuln --format json --list-all-pkgs=true --output "$report" \
-               --timeout 5m --exit-code 0 "opsforge-ci-$role:verify"; then
-              echo "::error::Trivy did not complete the $role scan."
-              blocked=1
-              continue
-            fi
-            if ! count=$(jq -se '
-              def nonblank: type == "string" and test("\\S");
-              def valid_vulnerability:
-                type == "object" and (.VulnerabilityID | nonblank)
-                and (.Severity | IN("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"))
-                and (if has("FixedVersion") then (.FixedVersion | . == "" or nonblank) else true end);
-              def scanned_os_packages:
-                .Class == "os-pkgs" and (.Type | nonblank)
-                and (.Packages | type == "array" and length > 0
-                  and all(.[]; type == "object" and (.Name | nonblank) and (.Version | nonblank)));
-
-              select(length == 1) | .[0]
-              | select(.SchemaVersion == 2 and .ArtifactType == "container_image"
-                and (.Results | type == "array" and length > 0)
-                and all(.Results[]; type == "object" and (.Target | nonblank)
-                  and (if has("Vulnerabilities") then (.Vulnerabilities | type == "array" and all(.[]; valid_vulnerability))
-                    else true end))
-                and any(.Results[]; scanned_os_packages))
-              | [.Results[] | (.Vulnerabilities // [])[]
-                  | select(.Severity == "CRITICAL" or (.Severity == "HIGH" and ((.FixedVersion // "") | length > 0)))]
-              | length' "$report"); then
-              echo "::error::The $role vulnerability report is invalid."
-              blocked=1
-              continue
-            fi
-            if [[ "$count" != 0 ]]; then
-              echo "::error::$role has $count vulnerabilities that block publication. See $role.json."
-              blocked=1
-            fi
-          done
-          exit "$blocked"
+        run: >-
+          bash scripts/security/scan-images.sh docker "$RUNNER_TEMP/opsforge-scans"
+          opsforge-ci-api:verify opsforge-ci-web:verify opsforge-ci-migrate:verify
       - name: Upload vulnerability reports
         if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -472,6 +465,8 @@ jobs:
           name: opsforge-scans-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/opsforge-scans/*.json
           retention-days: 7
+      - name: Generate and validate SBOMs from the verified release images
+        run: bash scripts/security/generate-sboms.sh "$RUNNER_TEMP/opsforge-release-security"
       - name: Publish and verify the registry digests
         shell: bash
         env:
@@ -530,6 +525,56 @@ jobs:
             schemaVersion: 1, applicationVersion, commitSha, buildTimestampUtc, runId, runAttempt,
             platform: "linux/amd64", images: $images
           } | select(.images | keys == ["api", "migrate", "web"])' <<< "$RELEASE" > "$RUNNER_TEMP/release-manifest.json"
+      - name: Bind SBOMs to verified registry digests
+        id: evidence
+        shell: bash
+        run: |
+          manifest="$RUNNER_TEMP/release-manifest.json"
+          evidence="$RUNNER_TEMP/opsforge-release-security"
+          images='{}'
+          for role in api web migrate; do
+            ref=$(jq -er --arg role "$role" '.images[$role].reference' "$manifest")
+            repository=${ref%@*}
+            digest=${ref#*@}
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "${digest#sha256:}" "$repository" >> "$RUNNER_TEMP/opsforge-attestation-subjects.txt"
+            printf '%s-name=%s\n%s-digest=%s\n' "$role" "$repository" "$role" "$digest" >> "$GITHUB_OUTPUT"
+            hash=$(sha256sum "$evidence/$role.cdx.json" | cut -d ' ' -f1)
+            images=$(jq -c --arg role "$role" --arg ref "$ref" --arg hash "$hash" \
+              '.[$role] = {reference: $ref, sbom: ($role + ".cdx.json"), sha256: $hash}' <<< "$images")
+          done
+          jq --argjson images "$images" '{schemaVersion: 1, applicationVersion, commitSha, runId, runAttempt, buildTimestampUtc,
+            platform, images: $images}' "$manifest" > "$evidence/security-evidence.json"
+      - name: Attest the three published image digests
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/opsforge-attestation-subjects.txt
+      - name: Attest the api CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.evidence.outputs.api-name }}
+          subject-digest: ${{ steps.evidence.outputs.api-digest }}
+          sbom-path: ${{ runner.temp }}/opsforge-release-security/api.cdx.json
+      - name: Attest the web CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.evidence.outputs.web-name }}
+          subject-digest: ${{ steps.evidence.outputs.web-digest }}
+          sbom-path: ${{ runner.temp }}/opsforge-release-security/web.cdx.json
+      - name: Attest the migrate CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.evidence.outputs.migrate-name }}
+          subject-digest: ${{ steps.evidence.outputs.migrate-digest }}
+          sbom-path: ${{ runner.temp }}/opsforge-release-security/migrate.cdx.json
+      - name: Upload release security evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-release-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opsforge-release-security/*.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload release manifest
         id: manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -560,10 +605,11 @@ jobs:
           && github.event.repository.fork == false && github.event.repository.full_name == github.repository
           && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 24
     permissions:
       contents: read
       packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -590,6 +636,13 @@ jobs:
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Require signatures for this release before staging
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/security/Verify-ReleaseProvenance.ps1 -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:GITHUB_SHA -ExpectedRunId $env:GITHUB_RUN_ID -ExpectedRunAttempt $env:GITHUB_RUN_ATTEMPT -Manifest (Join-Path $env:RUNNER_TEMP 'opsforge-staging-release/release-manifest.json')
       - name: Deploy and verify published digests
         shell: pwsh
         timeout-minutes: 12

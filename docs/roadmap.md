@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-6 are merged into main. The owner confirmed successful GHCR publication and temporary staging verification. Phase 7 is implemented and awaiting runtime acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-7 are merged into main. The owner confirmed successful GHCR publication, temporary staging and both local rollback scenarios. Hosted rollback acceptance remains pending. Phase 8 is implemented and awaits hosted verification. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -68,7 +68,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 7 · Deployment Reliability
 
-- **Status** - Implemented. [Local and hosted rollback drills](development.md#verify-deployment-and-rollback) await runtime acceptance.
+- **Status** - Merged. Both [local rollback scenarios](development.md#verify-deployment-and-rollback) passed with published GHCR releases. Hosted acceptance remains pending.
 - **Objective** - Validate recovery behavior under controlled failures.
 - **Deliverables** - Verify explicit published baseline and candidate releases, enforce a narrow application rollback policy, and run a recovery drill locally and through manual Actions dispatch.
 - **Acceptance criteria** - Demonstrate successful candidate deployment and a separate injected failure with verified restoration. Confirm the exact active digests, application health, the persisted incident and SQL volume identity. Check that unsafe cases require intervention and that each successful scenario removes its temporary project and volume.
@@ -77,7 +77,8 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 8 · DevSecOps
 
-- **Objective** — Extend baseline security into ongoing vulnerability management.
+- **Status** - Implemented. The [supply chain controls](security.md) await hosted verification.
+- **Objective** - Extend baseline security into ongoing vulnerability management.
 - **Deliverables** — Generate a software bill of materials (SBOM), define triage and remediation ownership, review policy exceptions, and harden runtime and delivery permissions. Extend scanning beyond the Phase 5 publication gate as needed.
 - **Acceptance criteria** — Produce an SBOM linked to a release artifact and demonstrate handling a sample finding from detection through disposition. Verify agreed hardening and permission checks.
 - **Learning objectives** — Work with SBOMs, vulnerability triage, security policy, and least privilege.

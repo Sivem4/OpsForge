@@ -62,6 +62,10 @@ Eligibility requires an explicit compatibility review and identical SQL and init
 
 The manual GitHub workflow verifies an explicitly selected artifact ID and successful publication job from each trusted-main run and attempt. It runs both scenarios on a temporary GitHub-hosted runner with read-only package access. Persistent staging, production promotion policy, Azure and broader diagnostics remain future work.
 
+## Supply chain security
+
+The [software supply chain security policy](security.md) describes the source checks, per-digest SBOMs and attestations, and scheduled reassessment. Keep the release manifest as the deployment contract. The security evidence and signed predicates record how that exact artifact was built and checked.
+
 ## Public access and deployment safety
 
 Authentication and authorization can remain deferred for local development. Before making an environment publicly accessible, select and verify an appropriate access strategy for its write operations at the API boundary. Options include authenticated and authorized writes, a read-only public demonstration, or restricting network access to the write-capable environment. Public users must never have unrestricted data-modifying access.
