@@ -1,0 +1,86 @@
+services:
+  api:
+    environment:
+      OpsForge__Observability__OtlpEndpoint: http://collector:4318
+      OpsForge__Observability__TraceSampleRate: "1"
+    networks:
+      observability: {}
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:cdae41ea60d3fda9039c190dfa63a520258087b16cfaef4aae5e4777ba739a5f
+    platform: linux/amd64
+    user: "10001:10001"
+    command: ["--config=/etc/otelcol-contrib/opsforge.yaml"]
+    volumes:
+      - ./docker/observability/collector.yaml:/etc/otelcol-contrib/opsforge.yaml:ro
+    networks: [observability]
+    mem_limit: 256m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:d186bac2228c7c13e8e5f882c19239eaea083061282dc8e9586450fcea049bc9
+    platform: linux/amd64
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/opsforge.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=6h
+      - --storage.tsdb.retention.size=128MB
+    volumes:
+      - ./docker/observability/prometheus.yaml:/etc/prometheus/opsforge.yaml:ro
+    tmpfs:
+      - /prometheus:uid=65534,gid=65534,mode=0700,size=256m
+    networks: [observability]
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:1d157a0fa25fb0e1588427522031bce7aad80152800df62772511b8b4916140e
+    platform: linux/amd64
+    user: "10001:10001"
+    command: ["--config=/etc/jaeger/opsforge.yaml"]
+    volumes:
+      - ./docker/observability/jaeger.yaml:/etc/jaeger/opsforge.yaml:ro
+    ports:
+      - "127.0.0.1:${OPSFORGE_JAEGER_PORT:-16686}:16686"
+    networks: [observability, diagnostics]
+    mem_limit: 256m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  grafana:
+    image: grafana/grafana:13.3.3@sha256:2bffd29b5a58a36c1ad6018638ad6cc20c6f7f957e060c666b2d2ecea71888db
+    platform: linux/amd64
+    user: "472:0"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${OPSFORGE_GRAFANA_ADMIN_PASSWORD:?Set a local Grafana admin password}"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_LOG_MODE: console
+    volumes:
+      - ./docker/observability/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/observability/dashboards:/var/lib/opsforge-dashboards:ro
+    tmpfs:
+      - /var/lib/grafana:uid=472,gid=0,mode=0700,size=64m
+      - /tmp:uid=472,gid=0,mode=0700,size=32m
+    ports:
+      - "127.0.0.1:${OPSFORGE_GRAFANA_PORT:-3000}:3000"
+    networks: [observability, diagnostics]
+    mem_limit: 384m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  observability:
+    internal: true
+  diagnostics: {}

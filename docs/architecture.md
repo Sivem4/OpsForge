@@ -66,6 +66,10 @@ The manual GitHub workflow verifies an explicitly selected artifact ID and succe
 
 The [software supply chain security policy](security.md) describes the source checks, per-digest SBOMs and attestations, and scheduled reassessment. Keep the release manifest as the deployment contract. The security evidence and signed predicates record how that exact artifact was built and checked.
 
+## Observability
+
+The API writes safe structured request and startup logs to stdout. OpenTelemetry observes completed HTTP and SQL operations, readiness outcomes and process metrics. A bounded export pipeline sends traces and metrics only when configured. The optional local [observability overlay](observability.md) collects traces in Jaeger and provides Prometheus metrics in Grafana. API readiness and liveness continue to report process and SQL health independently of the telemetry backend.
+
 ## Public access and deployment safety
 
 Authentication and authorization can remain deferred for local development. Before making an environment publicly accessible, select and verify an appropriate access strategy for its write operations at the API boundary. Options include authenticated and authorized writes, a read-only public demonstration, or restricting network access to the write-capable environment. Public users must never have unrestricted data-modifying access.

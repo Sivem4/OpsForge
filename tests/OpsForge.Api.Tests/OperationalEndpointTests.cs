@@ -235,9 +235,14 @@ public sealed class OperationalEndpointTests
         }
 
         Assert.NotEqual(0, process.ExitCode);
-        var error = await stderr;
-        var output = (await stdout) + error;
-        Assert.Contains($"{typeof(OptionsValidationException).FullName}: {ReadinessOptions.TimeoutKey} must be an integer from 1 to 10.", error);
+        var standardOutput = await stdout;
+        var output = standardOutput + (await stderr);
+        var logs = standardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        var failure = Assert.Single(logs, entry => entry.GetProperty("Level").GetString() == "Fatal");
+        var fields = failure.GetProperty("Properties");
+        Assert.Equal(typeof(OptionsValidationException).FullName, fields.GetProperty("ExceptionType").GetString());
+        Assert.Equal(ReadinessOptions.TimeoutKey, fields.GetProperty("ConfigurationKey").GetString());
         Assert.DoesNotContain(nameof(ObjectDisposedException), output);
         Assert.DoesNotContain("private-invalid-value", output);
     }

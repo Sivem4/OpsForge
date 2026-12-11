@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-7 are merged into main. The owner confirmed successful GHCR publication, temporary staging and both local rollback scenarios. Hosted rollback acceptance remains pending. Phase 8 is implemented and awaits hosted verification. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-8 are merged into main. The owner confirmed Phase 8 PR acceptance and both local rollback scenarios. Hosted rollback, attestation and reassessment acceptance remain pending. Phase 9 awaits container runtime acceptance. The [architecture](architecture.md) records the topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -77,7 +77,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 8 · DevSecOps
 
-- **Status** - Implemented. The [supply chain controls](security.md) await hosted verification.
+- **Status** - Merged after PR acceptance. Hosted [supply chain verification](security.md) remains pending.
 - **Objective** - Extend baseline security into ongoing vulnerability management.
 - **Deliverables** — Generate a software bill of materials (SBOM), define triage and remediation ownership, review policy exceptions, and harden runtime and delivery permissions. Extend scanning beyond the Phase 5 publication gate as needed.
 - **Acceptance criteria** — Produce an SBOM linked to a release artifact and demonstrate handling a sample finding from detection through disposition. Verify agreed hardening and permission checks.
@@ -86,9 +86,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 9 · Observability and Production Diagnostics
 
-- **Objective** — Diagnose an application or deployment issue from operational signals.
-- **Deliverables** — Structured Serilog logs, request correlation, useful health and version signals, and a diagnostic runbook.
-- **Acceptance criteria** — Run a controlled incident and use correlated logs, health, version, and runbook steps to determine its cause without exposing secrets.
+- **Status** - Implemented. Container exercises await local Docker acceptance.
+- **Objective** - Diagnose an application or deployment issue from operational signals.
+- **Deliverables** - Structured Serilog logs, correlated OpenTelemetry traces and metrics, an opt-in Docker dashboard and a [diagnostic runbook](observability.md).
+- **Acceptance criteria** - Validate safe request and SQL telemetry and confirm readiness, workload continuity and recovery during the isolated SQL and Collector outage exercises.
 - **Learning objectives** — Translate symptoms into evidence and build an actionable diagnostic workflow.
 - **Dependencies** — Phases 6–8.
 
