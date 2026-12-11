@@ -52,7 +52,15 @@ flowchart TD
 
 Build once, deploy many keeps the application image intact across environments. The release manifest supplies image identity. Deployment supplies project name, loopback port and database credentials. Nginx uses relative API routes, so those settings require no frontend rebuild. SQL health gates database initialization and migrations, and the API starts after the migrator succeeds. The smoke check runs through Nginx and verifies that rerunning migrations preserves an existing incident.
 
-The staging check uses a fresh SQL volume and removes it with the temporary project. Local deployments can retain their isolated data and manually select a prior trusted manifest. The operator must assess schema compatibility before reusing a volume with a different release. Persistent staging, production promotion policy, automated rollback, Azure and broader diagnostics are future work. See the [deployment procedure](development.md#deploy-a-published-release).
+The staging check uses a fresh SQL volume and removes it with the temporary project. Local deployments can retain their isolated data and manually select a prior trusted manifest. The operator must assess schema compatibility before reusing a volume with a different release. See the [deployment procedure](development.md#deploy-a-published-release).
+
+## Deployment recovery
+
+The [rollback drill](development.md#verify-deployment-and-rollback) uses the same deployment Compose file and release validation as staging. It performs two scenarios in separate temporary projects. Each scenario verifies the chosen Last Known Good baseline, records an incident, fences application writes, and attempts the candidate on the same SQL container, volume and credentials. A named Docker container provides a project-scoped lock. The procedure checks the migration exit and image identity before starting the verified API and Web containers. It checks SQL health, proxied version and health, frontend assets and the original incident after switching releases.
+
+Eligibility requires an explicit compatibility review and identical SQL and initialization artifacts from the pulled migration images. Before recovery the script fences writes again and rechecks the candidate migration exit status and the original healthy SQL container and volume. A single recovery attempt reruns the identical idempotent forward migration and verifies the exact baseline digests. A rejected candidate remains rejected after recovery. An unverified or incompatible state retains any allocated disposable database for operator inspection.
+
+The manual GitHub workflow verifies an explicitly selected artifact ID and successful publication job from each trusted-main run and attempt. It runs both scenarios on a temporary GitHub-hosted runner with read-only package access. Persistent staging, production promotion policy, Azure and broader diagnostics remain future work.
 
 ## Public access and deployment safety
 
@@ -66,4 +74,4 @@ The first real deployment requires an approved database migration strategy, basi
 - Production migration execution, sequencing, and database recovery.
 - Application authentication and authorization or other access controls for a public demonstration.
 - Deployment identity, credential provisioning, and environment authorization mechanisms.
-- Environment-specific frontend settings beyond the relative API routes and the automated rollback design.
+- Environment-specific frontend settings beyond the relative API routes and recovery policy for persistent environments.

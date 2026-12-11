@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-5 are merged into main. The owner confirmed successful GHCR publication. Phase 6 is implemented and awaiting runtime acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-6 are merged into main. The owner confirmed successful GHCR publication and temporary staging verification. Phase 7 is implemented and awaiting runtime acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -59,7 +59,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 6 · Continuous Delivery
 
-- **Status** - Implemented. The first [temporary staging run](development.md#automated-staging-verification) and local deployment acceptance are pending.
+- **Status** - Merged into main. The owner confirmed local deployment acceptance and successful [temporary staging verification](development.md#automated-staging-verification).
 - **Objective** - Deploy the same immutable artifacts across isolated verification environments.
 - **Deliverables** - Digest-only deployment Compose, manifest validation, trusted-main staging smoke checks and local deployment from a manually selected manifest.
 - **Acceptance criteria** - Trace the temporary deployment to all three published digests. Verify SQL readiness, initial migration, health, release metadata, frontend, CRUD, data preservation across a migration rerun and cleanup. Publication failure skips deployment and verification failure fails the staging job.
@@ -68,9 +68,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 7 · Deployment Reliability
 
-- **Objective** — Validate recovery behavior under controlled failures.
-- **Deliverables** — Expand deployment verification and failure experiments on staging. Automate application rollback where compatibility and recovery constraints make it safe. Document the recovery path for failures that need operator action or database recovery.
-- **Acceptance criteria** — Inject a controlled failure, detect it through deployment checks, and demonstrate the safe recovery path. Verify application version, schema compatibility, and the critical user flow after recovery.
+- **Status** - Implemented. [Local and hosted rollback drills](development.md#verify-deployment-and-rollback) await runtime acceptance.
+- **Objective** - Validate recovery behavior under controlled failures.
+- **Deliverables** - Verify explicit published baseline and candidate releases, enforce a narrow application rollback policy, and run a recovery drill locally and through manual Actions dispatch.
+- **Acceptance criteria** - Demonstrate successful candidate deployment and a separate injected failure with verified restoration. Confirm the exact active digests, application health, the persisted incident and SQL volume identity. Check that unsafe cases require intervention and that each successful scenario removes its temporary project and volume.
 - **Learning objectives** — Practice failure detection, rollback decisions, and recovery verification.
 - **Dependencies** — Phase 6.
 
