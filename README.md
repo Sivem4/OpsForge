@@ -47,7 +47,9 @@ Phase 6 passed owner verification for [digest-based delivery](docs/development.m
 
 Both local [Phase 7 rollback scenarios](docs/development.md#verify-deployment-and-rollback) passed with published releases. Hosted rollback acceptance remains pending.
 
-Phase 8 adds [software supply chain checks](docs/security.md), image SBOMs and release attestations. Hosted verification is pending.
+Phase 8 merged after PR acceptance. Hosted [supply chain verification](docs/security.md), including release attestation and reassessment acceptance, remains pending.
+
+Phase 9 adds [structured logs, metrics and distributed tracing](docs/observability.md) with an optional local dashboard and isolated diagnostic exercises. Container runtime acceptance is pending.
 
 ## License
 

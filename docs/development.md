@@ -168,7 +168,7 @@ The monotonic readiness deadline covers waiting for the application-wide slot, w
 
 Positive connection and command timeouts constrain their respective stages. The HTTP wait has its own overall deadline because driver cancellation is cooperative. The worker retains the gate until it disposes its SQL resources and driver cancellation callbacks finish. Readiness can return `503` while that cleanup continues. If a client cancels its request, cancellation propagates to the probe without publishing a normal readiness result.
 
-Readiness sanitizes physical SQL exceptions to preserve the public health contract. Detailed probe failure classification and observability for operational diagnosis, including the logging policy, remain deferred to Phase 9.
+Readiness sanitizes physical SQL exceptions to preserve the public health contract. The [observability runbook](observability.md) explains the readiness outcomes, SQL command telemetry and safe request logs. Detailed physical probe failure classification remains deferred.
 
 ## Build-time release identity
 
