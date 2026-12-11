@@ -1,17 +1,37 @@
 version: 2
 updates:
   - package-ecosystem: nuget
-    directories:
-      - /src/OpsForge.Api
-      - /tests/OpsForge.Api.Tests
+    directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
+    groups:
+      ef-core:
+        patterns: ["Microsoft.EntityFrameworkCore*", "dotnet-ef"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: dotnet-ef
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /src/OpsForge.Web
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
+    groups:
+      frontend-dev:
+        dependency-type: development
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: vite
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/react-dom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -24,4 +44,13 @@ updates:
       - /docker/migrations
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
+    groups:
+      sdk-images:
+        patterns: ["dotnet/sdk"]
+        group-by: dependency-name
+    ignore:
+      - dependency-name: dotnet/sdk
+        update-types: ["version-update:semver-major"]
+      - dependency-name: library/ubuntu
+        update-types: ["version-update:semver-major"]

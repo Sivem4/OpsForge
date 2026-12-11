@@ -18,9 +18,9 @@ dotnet build OpsForge.slnx --no-restore
 dotnet test OpsForge.slnx --no-build --no-restore --filter 'Category!=SqlServer'
 ```
 
-For an intentional dependency update, make the approved declaration changes, then run `dotnet restore OpsForge.slnx --force-evaluate`. Review both `packages.lock.json` diffs and the direct and transitive versions with `dotnet package list --project OpsForge.slnx --no-restore --include-transitive`. Repeat locked-mode restore, then build and test the updated solution.
+For an intentional EF Core update, align the SQL Server provider, design package and local `dotnet-ef` tool. Run `dotnet restore OpsForge.slnx --force-evaluate -p:Configuration=Release` from the repository root so both projects refresh their lockfiles. Review both `packages.lock.json` diffs and the direct and transitive versions with `dotnet package list --project OpsForge.slnx --no-restore --include-transitive`. Repeat locked-mode restore, then build and test the updated solution and run the migration checks below.
 
-EF Core `10.0.11` generated `InitialCreate`. The repository owner verified it with the pinned EF Core `10.0.15` CLI. Use these commands to check the model and generate migration SQL without connecting to a database:
+EF Core `10.0.11` generated `InitialCreate`. The repository owner verified it with the `10.0.15` CLI during Phase 1. The current tool manifest pins `10.0.16`. Use these commands to check the model and generate migration SQL without connecting to a database:
 
 ```powershell
 $opsForgeApi = 'src/OpsForge.Api/OpsForge.Api.csproj'
