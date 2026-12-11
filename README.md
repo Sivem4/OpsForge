@@ -43,7 +43,9 @@ Phase 4 is merged. The owner's first [continuous integration](docs/development.m
 
 The owner confirmed the first successful [Phase 5 GHCR release publication](docs/development.md#container-releases). The publication job scans and verifies all three images and records their digest-pinned references in a release manifest.
 
-Phase 6 adds [digest-based delivery verification](docs/development.md#deploy-a-published-release) in a temporary GitHub-hosted Compose environment. The same manifest can deploy the release on a local Docker Engine. Runtime acceptance of the new delivery job is pending.
+Phase 6 passed owner verification for [digest-based delivery](docs/development.md#deploy-a-published-release) in local and temporary GitHub-hosted Compose environments.
+
+Phase 7 adds a [Last Known Good rollback drill](docs/development.md#verify-deployment-and-rollback) using two explicit published releases. Local and hosted runtime acceptance is pending.
 
 ## License
 

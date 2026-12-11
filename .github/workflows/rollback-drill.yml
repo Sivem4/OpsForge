@@ -1,0 +1,127 @@
+name: Verified rollback drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_run:
+        description: Last Known Good CI run ID
+        required: true
+        type: string
+      baseline_attempt:
+        description: Last Known Good run attempt
+        required: true
+        type: string
+      baseline_artifact:
+        description: Last Known Good release manifest artifact ID
+        required: true
+        type: string
+      candidate_run:
+        description: Candidate CI run ID
+        required: true
+        type: string
+      candidate_attempt:
+        description: Candidate run attempt
+        required: true
+        type: string
+      candidate_artifact:
+        description: Candidate release manifest artifact ID
+        required: true
+        type: string
+      schema_compatible:
+        description: I reviewed the application and schema compatibility of this pair
+        required: true
+        type: boolean
+      accept_sql_eula:
+        description: I accept the SQL Server Developer and client EULAs for this drill
+        required: true
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+jobs:
+  drill:
+    name: Verify candidate success and Last Known Good recovery
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+          && !github.event.repository.fork && inputs.schema_compatible && inputs.accept_sql_eula }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm trusted publication provenance
+        id: provenance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+          BASELINE_ATTEMPT: ${{ inputs.baseline_attempt }}
+          BASELINE_ARTIFACT: ${{ inputs.baseline_artifact }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_attempt }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verify = './scripts/deployment/Confirm-PublishedRelease.ps1'
+          $repository = @{ Repository = $env:GITHUB_REPOSITORY; RepositoryId = $env:REPOSITORY_ID }
+          $baseline = & $verify @repository -RunId $env:BASELINE_RUN -Attempt $env:BASELINE_ATTEMPT -ArtifactId $env:BASELINE_ARTIFACT -RequireStagingVerification
+          $candidate = & $verify @repository -RunId $env:CANDIDATE_RUN -Attempt $env:CANDIDATE_ATTEMPT -ArtifactId $env:CANDIDATE_ARTIFACT
+          "baseline-sha=$baseline" >> $env:GITHUB_OUTPUT
+          "candidate-sha=$candidate" >> $env:GITHUB_OUTPUT
+      - name: Download verified baseline release manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.baseline_artifact }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.baseline_run }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/opsforge-rollback-baseline
+      - name: Download verified candidate release manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.candidate_artifact }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.candidate_run }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/opsforge-rollback-candidate
+      - name: Authenticate to GHCR for digest pulls
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Run both isolated deployment scenarios
+        shell: pwsh
+        env:
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+          BASELINE_ATTEMPT: ${{ inputs.baseline_attempt }}
+          BASELINE_SHA: ${{ steps.provenance.outputs.baseline-sha }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_attempt }}
+          CANDIDATE_SHA: ${{ steps.provenance.outputs.candidate-sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = Join-Path $env:RUNNER_TEMP 'opsforge-rollback-baseline/release-manifest.json'
+          $candidate = Join-Path $env:RUNNER_TEMP 'opsforge-rollback-candidate/release-manifest.json'
+          $read = './scripts/deployment/Read-ReleaseManifest.ps1'
+          $null = & $read -Path $baseline -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:BASELINE_SHA -ExpectedRunId $env:BASELINE_RUN -ExpectedRunAttempt $env:BASELINE_ATTEMPT
+          $null = & $read -Path $candidate -Repository $env:GITHUB_REPOSITORY -ExpectedCommitSha $env:CANDIDATE_SHA -ExpectedRunId $env:CANDIDATE_RUN -ExpectedRunAttempt $env:CANDIDATE_ATTEMPT
+          & ./scripts/deployment/Invoke-OpsForgeRollbackDrill.ps1 -BaselineManifest $baseline -CandidateManifest $candidate -Repository $env:GITHUB_REPOSITORY -ReportDirectory (Join-Path $env:RUNNER_TEMP 'opsforge-rollback-results') -ApproveSchemaCompatibility -AcceptSqlEula
+      - name: Upload rollback outcomes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opsforge-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opsforge-rollback-results/*.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Clear GHCR authentication
+        if: always()
+        shell: bash
+        run: docker logout ghcr.io

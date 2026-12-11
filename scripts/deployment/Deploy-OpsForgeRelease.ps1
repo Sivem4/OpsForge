@@ -55,37 +55,7 @@ if ($Mode -notin 'Stop', 'CiCleanup') {
     if ($server -cnotmatch '\Alinux/(x86_64|amd64)\z') { throw 'Expected a local Linux amd64 Docker Engine.' }
 }
 
-function Invoke-ReleaseRequest([string]$Path, [string]$Method = 'GET', [int]$Status = 200, $Body) {
-    $parameters = @{
-        Uri = "http://127.0.0.1:$Port$Path"
-        Method = $Method
-        NoProxy = $true
-        MaximumRedirection = 0
-        ConnectionTimeoutSeconds = 5
-        OperationTimeoutSeconds = 10
-        SkipHttpErrorCheck = $true
-    }
-    if ($null -ne $Body) {
-        $parameters.ContentType = 'application/json'
-        $parameters.Body = $Body | ConvertTo-Json -Compress
-    }
-    $response = Invoke-WebRequest @parameters
-    if ($response.StatusCode -ne $Status) {
-        throw "$Method $Path returned HTTP $($response.StatusCode), expected $Status."
-    }
-    $response
-}
-
-function Read-ResponseJson($Response) {
-    $Response.Content | ConvertFrom-Json -DateKind String -AsHashtable
-}
-
-function Assert-Incident($Incident, [long]$Id, $Expected) {
-    if ($Incident.id -ne $Id -or $Incident.title -cne $Expected.title -or
-        $Incident.description -cne $Expected.description -or $Incident.status -cne $Expected.status) {
-        throw 'Incident values differ from the expected persisted values.'
-    }
-}
+. (Join-Path $PSScriptRoot 'Deployment.Common.ps1')
 
 function Test-ProjectResources {
     $label = "label=com.docker.compose.project=$projectName"
@@ -102,32 +72,7 @@ function Remove-VerificationStack {
 }
 
 function Test-ReleaseSmoke {
-    Write-Host 'Waiting for proxied API liveness.'
-    for ($attempt = 1; $attempt -le 8; $attempt++) {
-        try {
-            $live = Read-ResponseJson (Invoke-ReleaseRequest '/health/live')
-            if ($live.status -cne 'healthy') { throw 'Liveness response is not healthy.' }
-            break
-        } catch {
-            if ($attempt -eq 8) { throw 'Proxied API liveness check failed.' }
-            Start-Sleep -Seconds 2
-        }
-    }
-    Write-Host 'Checking API readiness, release metadata and frontend.'
-    $ready = Read-ResponseJson (Invoke-ReleaseRequest '/health/ready')
-    if ($ready.status -cne 'healthy') { throw 'API readiness is not healthy.' }
-    $version = Read-ResponseJson (Invoke-ReleaseRequest '/api/version')
-    if ($version.version -cne $release.ApplicationVersion -or $version.commitSha -cne $release.CommitSha -or
-        $version.buildTimestampUtc -cne $release.BuildTimestampUtc) {
-        throw 'Proxied API release metadata does not match the manifest.'
-    }
-    $index = Invoke-ReleaseRequest '/'
-    $asset = [regex]::Match($index.Content, '<script\b[^>]*\bsrc="(/assets/[A-Za-z0-9_-]+\.js)"')
-    if ($index.Content -cnotmatch '<title>OpsForge</title>' -or !$asset.Success) { throw 'OpsForge web application entry is missing.' }
-    $javascript = Invoke-ReleaseRequest $asset.Groups[1].Value
-    if (!$javascript.RawContentLength -or $javascript.Headers['Content-Type'] -notmatch 'javascript') {
-        throw 'Frontend JavaScript is missing.'
-    }
+    Assert-ReleaseHttp $release
 
     Write-Host 'Checking incident creation, retrieval and update.'
     $incident = @{ title = 'Staging smoke'; description = 'Temporary deployment verification'; status = 'open' }
@@ -204,21 +149,7 @@ try {
     }
 
     $stage = 'pull and verify release digests and OCI metadata'
-    $ids = @{}
-    foreach ($role in 'api', 'web', 'migrate') {
-        $ref = $release.Images[$role]
-        docker @native pull --platform $release.Platform $ref
-        $image = docker @native image inspect --format '{{json .}}' $ref | ConvertFrom-Json -DateKind String -AsHashtable
-        $labels = $image.Config.Labels
-        if ($ref -cnotin $image.RepoDigests -or "$($image.Os)/$($image.Architecture)" -cne $release.Platform -or
-            $labels['org.opencontainers.image.source'] -ne "https://github.com/$Repository" -or
-            $labels['org.opencontainers.image.revision'] -cne $release.CommitSha -or
-            $labels['org.opencontainers.image.version'] -cne $release.ApplicationVersion -or
-            $labels['org.opencontainers.image.created'] -cne $release.BuildTimestampUtc) {
-            throw "Registry image identity mismatch for $role."
-        }
-        $ids[$role] = $image.Id
-    }
+    $ids = Get-ReleaseImageIds $release
     $sqlImage = docker @compose config --images sql
     docker @native pull --platform $release.Platform $sqlImage
 
@@ -232,10 +163,7 @@ try {
     }
     foreach ($role in 'api', 'web', 'migrate') {
         $container = docker @compose ps -aq $role
-        $identity = docker @native inspect --format '{{.Image}} {{.Config.Image}}' $container
-        if ($identity -cne "$($ids[$role]) $($release.Images[$role])") {
-            throw "Deployed image identity differs from the verified image for $role."
-        }
+        Assert-ReleaseContainerImage $container $ids[$role] $release.Images[$role] $role
         if ($role -eq 'migrate' -and (docker @native inspect --format '{{.State.Status}}/{{.State.ExitCode}}' $container) -cne 'exited/0') {
             throw 'Initial database migration did not exit successfully.'
         }
