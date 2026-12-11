@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-4 are merged into main. Phase 5 is implemented and awaiting remote publication acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
+Phases 0-5 are merged into main. The owner confirmed successful GHCR publication. Phase 6 is implemented and awaiting runtime acceptance. The [architecture](architecture.md) records the local topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -50,7 +50,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 5 · Artifact Management and Container Registry
 
-- **Status** - Implemented. [First GHCR publication](development.md#first-publication-acceptance) is pending.
+- **Status** - Merged into main. The owner confirmed successful [GHCR publication](development.md#first-publication-acceptance).
 - **Objective** — Publish traceable, immutable application artifacts.
 - **Deliverables** - Publish commit-linked API, web and migration images to GHCR after baseline Trivy scanning. A failed scan, any Critical vulnerability or a High vulnerability with a published fix blocks publication. Reports retain the other findings. A release manifest records all three verified digests.
 - **Acceptance criteria** - Verify that PRs skip publication, the scan gate rejects disallowed or failed results, and all three published images can be traced to one commit and retrieved by digest.
@@ -59,9 +59,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 6 · Continuous Delivery
 
-- **Objective** — Promote the same verified images across authorized environments.
-- **Deliverables** — Deploy to staging and define controlled promotion to production with secure deployment credentials, separate environment boundaries, and explicit authorization. Before the first real deployment, approve the migration strategy, assess application and schema compatibility, and document basic deployment checks, failure handling, and recovery. Apply the public access gate in the [architecture](architecture.md#public-access-and-deployment-safety).
-- **Acceptance criteria** — Verify the migration, compatibility, recovery, and authorization prerequisites before deployment. Trace a staging deployment to the published digests, verify its version and basic health, and stop promotion on failure. Any authorized production promotion uses those same digests. Before making an environment public, verify how its write operations are protected or disabled.
+- **Status** - Implemented. The first [temporary staging run](development.md#automated-staging-verification) and local deployment acceptance are pending.
+- **Objective** - Deploy the same immutable artifacts across isolated verification environments.
+- **Deliverables** - Digest-only deployment Compose, manifest validation, trusted-main staging smoke checks and local deployment from a manually selected manifest.
+- **Acceptance criteria** - Trace the temporary deployment to all three published digests. Verify SQL readiness, initial migration, health, release metadata, frontend, CRUD, data preservation across a migration rerun and cleanup. Publication failure skips deployment and verification failure fails the staging job.
 - **Learning objectives** — Practice artifact promotion, deployment identity, migration coordination, and release verification.
 - **Dependencies** — Phases 3–5.
 

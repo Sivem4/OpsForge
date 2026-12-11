@@ -1212,7 +1212,7 @@ On December 10, 2026, Trivy 0.77.0 found 80 policy-blocking occurrences in that 
 
 The migration build generates idempotent SQL from the existing EF Core migrations using the pinned SDK, locked restore and local `dotnet-ef`. Its Ubuntu 24.04 runtime installs Microsoft's ODBC Driver 18 and ODBC-based `sqlcmd` from the official Noble amd64 packages. BuildKit verifies the two package hashes and mounts the installers only for the installation step. Building accepts the Microsoft client package EULAs. The separate SQL Server license setting still controls the database service. The job runs as `mssql` (UID 10001) and uses the existing initialization script. Keep the migration build-context allowlist aligned with production source and shared build inputs.
 
-For release image maintenance, review the pinned Ubuntu archive snapshot alongside each base image. Both Noble runtime stages install the fixed glibc packages from that snapshot. The Nginx runtime pins the three BusyBox packages from Alpine's signed v3.24 repository. If an exact package is retired, review its replacement and rescan the candidate before merging. The trusted-main publication gate enforces the same Trivy policy on the transferred images.
+For release image maintenance, review the pinned Ubuntu archive snapshot alongside each base image. The API installs fixed glibc from that snapshot. The migrator locks Ubuntu debs from its signed indexes and verifies their hashes across eligible download sources before offline installation. The Nginx runtime pins the three BusyBox packages from Alpine's signed v3.24 repository. If an exact package is retired, review its replacement and rescan the candidate before merging. The trusted-main publication gate enforces the same Trivy policy on the transferred images.
 
 On stack startup, `migrate` waits for healthy SQL, creates `OpsForgeCompose` if absent, applies pending migrations and verifies the app login. The API waits for that job to exit successfully. The login is created on first use and retains its password on subsequent runs. Keep `.env` aligned with an existing volume and plan any password rotation explicitly. For an explicit repeat, with a matching volume and one migration job at a time, run `docker compose run --rm --build migrate`. Inspect `docker compose logs migrate` if startup is blocked. Correct the cause and rerun with the same volume. Stop API writes and back up any data you intend to keep before applying future schema changes.
 
@@ -1363,16 +1363,58 @@ A rerun must use **Re-run all jobs** so the producer and publisher use the new a
 
 ### First publication acceptance
 
+The repository owner confirmed a successful publication job after the Phase 5 remediation merged.
+
 1. Open a PR to `main` and verify the four Phase 4 jobs behave as before and **Publish release images** is skipped. Confirm that a failed CI gate leaves publication skipped.
 2. After owner review and merge, open **Actions → OpsForge CI** for the `main` push. Verify the API version check, image transfer and identity checks, Trivy policy, the three GHCR digests and the **Publish release images** conclusion. If a scan blocks publication, review the scan artifact and update the affected dependency or base image under a separate change before retrying.
 3. Download `opsforge-release-<run-id>-<attempt>` from the successful run. Check version, SHA and UTC timestamp against the run and pull the three references on an authorized Docker host:
 
 ```powershell
-$release = Get-Content -Raw -LiteralPath .\release-manifest.json | ConvertFrom-Json
-foreach ($image in $release.images.PSObject.Properties.Value) {
-    docker pull --platform $release.platform $image.reference
-    if ($LASTEXITCODE -ne 0) { throw "Pull failed for $($image.reference)" }
+$release = ./scripts/deployment/Read-ReleaseManifest.ps1 -Path ./release-manifest.json -Repository Sivem4/OpsForge
+foreach ($reference in $release.Images.Values) {
+    docker pull --platform $release.Platform $reference
+    if ($LASTEXITCODE -ne 0) { throw "Pull failed for $reference" }
 }
 ```
 
 Find the packages under the owner's GitHub **Packages** tab. The `org.opencontainers.image.source` label links each image to this repository. For an existing package without Actions access, a package admin can grant it to the repository in package settings. New GHCR packages default to private. Use an authorized pull for private packages. An owner who intentionally wants anonymous pulls can open each package's settings and change visibility in the Danger Zone. Review the intended visibility first. [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Package access and visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
+## Deploy a published release
+
+Use PowerShell 7.5 or later, a local Linux amd64 Docker Engine and Docker Compose. Review and accept the SQL Server Developer and Microsoft client EULAs before passing `-AcceptSqlEula`. Download and extract `release-manifest.json` from **Publish release images** in a successful trusted-main run on GitHub Actions. Keep a local copy for as long as you need that release. For private images, use an existing authorized Docker login for `ghcr.io` with package read access. A manifest records the release identity and its digests. Source authenticity depends on obtaining it from the trusted run or a trusted copy.
+
+Run a throwaway acceptance check before selecting a retained deployment project. The check pulls the published API, Web and Migrator digests and creates a fresh SQL database on a unique Compose volume. It removes its temporary project and SQL data after verification.
+
+```powershell
+pwsh -NoProfile -File ./scripts/deployment/Deploy-OpsForgeRelease.ps1 -Mode Smoke -Repository Sivem4/OpsForge -Manifest ./release-manifest.json -Port 18086 -AcceptSqlEula
+```
+
+For a retained local deployment, choose a project beginning with `opsforge-deploy-` and a free loopback port. Choose two different strong passwords, 16–128 ASCII letters, digits, underscores or hyphens, and retain them privately for that SQL volume. PowerShell prompts here keep passwords out of command history. They remain visible to users who can inspect the containers.
+
+```powershell
+$env:OPSFORGE_DEPLOY_SQL_SA_PASSWORD = Read-Host 'Deployment SQL administrator password' -MaskInput
+$env:OPSFORGE_DEPLOY_SQL_APP_PASSWORD = Read-Host 'Deployment SQL application password' -MaskInput
+try {
+    pwsh -NoProfile -File ./scripts/deployment/Deploy-OpsForgeRelease.ps1 -Repository Sivem4/OpsForge -Manifest ./release-manifest.json -Project opsforge-deploy-local -Port 18086 -AcceptSqlEula
+} finally {
+    Remove-Item Env:OPSFORGE_DEPLOY_SQL_SA_PASSWORD, Env:OPSFORGE_DEPLOY_SQL_APP_PASSWORD
+}
+```
+
+Open `http://127.0.0.1:18086`. Only Web is published. `compose.deploy.yaml` uses published images and a project-scoped SQL volume. Lower-level Compose commands need the same validated deployment inputs. The development stack continues to use `compose.yaml` and its own configuration.
+
+Stop with the same project and saved manifest. This removes its containers and networks and preserves the SQL volume.
+
+```powershell
+pwsh -NoProfile -File ./scripts/deployment/Deploy-OpsForgeRelease.ps1 -Mode Stop -Repository Sivem4/OpsForge -Manifest ./release-manifest.json -Project opsforge-deploy-local
+```
+
+For manual release selection, download the manifest from the particular successful publication run and pass its path explicitly. Use a new project for a fresh database. To reuse an existing project, stop its containers, retain its credentials and assess application/schema compatibility and backups before applying any migrations. Switching image digests cannot undo an incompatible schema or data change. Keep the saved manifest needed for stopping or redeploying while its registry digests remain available.
+
+### Automated staging verification
+
+After publication succeeds on a trusted push to `main`, **Verify published release in temporary staging** pulls by digest with read-only package access. It downloads the manifest by the producer's artifact ID, checks the artifact digest, and compares the embedded commit, run and attempt to the current job. Each pulled image must match the validated manifest and its release labels. The runner also compares the created containers' image IDs with the verified images. No GitHub Environment configuration is required. Private packages must grant this repository Actions read access via package linkage or package settings.
+
+The temporary environment checks SQL health and migration exit status before exercising the API and frontend through Nginx. It tests CRUD and verifies that a migration rerun preserves the incident. HTTP checks, Compose startup and the job have timeouts. Failures report the stage and bounded service state without collecting application logs, connection strings or environment values. Cleanup removes only that newly allocated runner project and its volume. The job reports verification independently from publication and CI.
+
+The separate SQL Server image keeps the accepted development digest. Its package findings and compatibility require separate assessment. Phase 5's gate covers the three published images and does not establish full-stack vulnerability compliance. This environment is temporary and accessible only on the runner. Persistent staging, production promotion, automated rollback, Azure and broader observability are deferred.
