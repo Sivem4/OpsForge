@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
@@ -199,16 +200,46 @@ public sealed class OperationalEndpointTests
     [InlineData("11")]
     [InlineData("private-invalid-value")]
     [InlineData("1.5")]
-    public void Invalid_readiness_configuration_fails_startup_without_echoing_the_value(string value)
+    public async Task Invalid_readiness_configuration_fails_startup_without_echoing_the_value(string value)
     {
-        using var root = new TestApiFactory();
-        using var factory = Configure(root, configuration: new Dictionary<string, string?>
-            { [ReadinessOptions.TimeoutKey] = value });
+        // DeferredHost can read the service provider after a failed startup has already disposed it.
+        // Observe the actual entry point's failure without going through WebApplicationFactory.
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            ArgumentList = { typeof(Program).Assembly.Location, "--urls", "http://127.0.0.1:0" }
+        };
+        startInfo.Environment[ReadinessOptions.TimeoutKey.Replace(":", "__", StringComparison.Ordinal)] = value;
 
-        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-        Assert.Contains(ReadinessOptions.TimeoutKey, error.ToString());
-        Assert.Contains("integer from 1 to 10", error.ToString());
-        Assert.DoesNotContain("private-invalid-value", error.ToString());
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        watchdog.CancelAfter(TimeSpan.FromSeconds(15));
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the API process.");
+        var stdout = process.StandardOutput.ReadToEndAsync(watchdog.Token);
+        var stderr = process.StandardError.ReadToEndAsync(watchdog.Token);
+        try
+        {
+            await process.WaitForExitAsync(watchdog.Token);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await process.WaitForExitAsync(cleanup.Token);
+            }
+        }
+
+        Assert.NotEqual(0, process.ExitCode);
+        var error = await stderr;
+        var output = (await stdout) + error;
+        Assert.Contains($"{typeof(OptionsValidationException).FullName}: {ReadinessOptions.TimeoutKey} must be an integer from 1 to 10.", error);
+        Assert.DoesNotContain(nameof(ObjectDisposedException), output);
+        Assert.DoesNotContain("private-invalid-value", output);
     }
 
     [Fact]
