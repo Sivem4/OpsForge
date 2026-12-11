@@ -148,3 +148,6 @@ try {
     Remove-Item -LiteralPath $manifestPath
     Remove-Item -LiteralPath $directory
 }
+
+# The suite succeeded even though an expected gh failure left a nonzero native status.
+exit 0
