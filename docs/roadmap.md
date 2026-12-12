@@ -95,9 +95,10 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 10 · Azure Cloud Deployment
 
+- **Status** — Web routing and the [trial runbook](azure-deployment.md) are ready for review. Image verification and live Azure acceptance remain pending.
 - **Objective** — Verify the delivery model in Azure Container Apps.
-- **Deliverables** — An authorized Azure deployment using published images, with an agreed database strategy, environment and access boundaries, and a documented cleanup procedure.
-- **Acceptance criteria** — Verify health and deployed digests in Azure, confirm the public access gate for any public environment, and document the operational and cleanup steps.
+- **Deliverables** — One Web image for Compose and Container Apps, a manual migration Job and private Azure SQL connectivity in a disposable, separately authorized trial.
+- **Acceptance criteria** — Verify the release digests and attestations, allow and deny paths, revisions, probes, CRUD, data preservation on migration rerun and removal of demo resources.
 - **Learning objectives** — Understand cloud identity, registry access, configuration, costs, and managed runtime behavior.
 - **Dependencies** — Phases 6–9.
 

@@ -38,7 +38,10 @@ public sealed class IncidentsController(OpsForgeDbContext database, TimeProvider
         database.Incidents.Add(incident);
         await database.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = incident.Id }, IncidentResponse.From(incident));
+        // The proxy's internal host and scheme can differ from the caller's origin.
+        var location = Url.Action(nameof(GetById), new { id = incident.Id })
+            ?? throw new InvalidOperationException("Cannot generate the incident path.");
+        return Created(location, IncidentResponse.From(incident));
     }
 
     [HttpPut("{id:int:min(1)}")]
