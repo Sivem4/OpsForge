@@ -8,6 +8,9 @@
 !vite.config.ts
 !vitest.config.ts
 !nginx.conf
+!routing-compose.conf
+!routing-azure.conf
+!40-opsforge-routing.sh
 
 !src/
 src/**

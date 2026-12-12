@@ -96,12 +96,16 @@ $opsForgeTitle = "Phase 1A smoke $([guid]::NewGuid())"
 $opsForgeCreate = @{ title = $opsForgeTitle; description = 'Smoke test'; status = 'open' } | ConvertTo-Json
 $opsForgeCreated = Invoke-WebRequest -Uri $opsForgeBase -Method Post -ContentType 'application/json' -Body $opsForgeCreate -UseBasicParsing -ErrorAction Stop
 $opsForgeIncident = $opsForgeCreated.Content | ConvertFrom-Json
-$opsForgeUrl = "$opsForgeBase/$($opsForgeIncident.id)"
 $opsForgeLocation = @($opsForgeCreated.Headers['Location'])
-if ($opsForgeCreated.StatusCode -ne 201 -or $opsForgeLocation.Count -ne 1 -or $opsForgeLocation[0] -ne $opsForgeUrl) {
-    throw 'Expected 201 Created and a matching Location.'
+if ($opsForgeCreated.StatusCode -ne 201 -or $opsForgeLocation.Count -ne 1 -or
+    $opsForgeLocation[0] -cne "/api/incidents/$($opsForgeIncident.id)") {
+    throw 'Expected 201 Created and a root-relative incident Location.'
 }
-Invoke-RestMethod -Uri $opsForgeUrl -UseBasicParsing -ErrorAction Stop
+$opsForgeUrl = [uri]::new([uri]$opsForgeBase, [string]$opsForgeLocation[0]).AbsoluteUri
+$opsForgeRead = Invoke-RestMethod -Uri $opsForgeUrl -UseBasicParsing -ErrorAction Stop
+if ($opsForgeRead.id -ne $opsForgeIncident.id -or $opsForgeRead.title -cne $opsForgeTitle) {
+    throw 'GET on the returned Location did not retrieve the created incident.'
+}
 Invoke-RestMethod -Uri $opsForgeBase -UseBasicParsing -ErrorAction Stop
 
 $opsForgeUpdate = @{ title = $opsForgeTitle; status = 'resolved' } | ConvertTo-Json

@@ -29,7 +29,7 @@ public sealed class IncidentSqlServerTests(SqlServerFixture fixture) : IClassFix
         var first = await created.Content.ReadFromJsonAsync<IncidentResponse>(token);
         Assert.NotNull(first);
         Assert.NotNull(created.Headers.Location);
-        Assert.Equal($"{Incidents}/{first.Id}", new Uri(client.BaseAddress!, created.Headers.Location).AbsolutePath);
+        Assert.Equal($"{Incidents}/{first.Id}", created.Headers.Location.OriginalString);
         Assert.Equal(firstTitle, first.Title);
         Assert.Equal("Example details", first.Description);
         Assert.Equal("open", first.Status);

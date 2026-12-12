@@ -51,6 +51,8 @@ Phase 8 merged after PR acceptance. Hosted [supply chain verification](docs/secu
 
 Phase 9 adds [structured logs, metrics and distributed tracing](docs/observability.md) with an optional local dashboard and isolated diagnostic exercises. Container runtime acceptance is pending.
 
+Phase 10 adds an opt-in Azure routing mode to the same Web image. The [Container Apps runbook](docs/azure-deployment.md) covers local checks, promotion by digest and an owner-approved, IP-restricted trial. Live Azure acceptance is pending.
+
 ## License
 
 OpsForge is released under the [MIT License](LICENSE).

@@ -8,6 +8,10 @@ The application and its two images completed Phases 1 and 2. The local Compose t
 - Build each application image once per release and promote those same image digests from staging to production after verification and authorization.
 - Establish security and recovery controls when each phase introduces the relevant risk.
 
+## Azure trial design
+
+The [manual trial](azure-deployment.md) promotes one verified release to a disposable Container Apps environment. Only Web can receive external traffic, restricted to one approved IPv4 address. With `OPSFORGE_ROUTING_MODE=azure`, Nginx sends the API app name as Host to internal HTTP ingress. The API and a manual migration Job use separate credentials over a private endpoint to Azure SQL Database. Browser paths stay relative. Compose remains the default.
+
 ## Local application architecture
 
 Nginx serves the React frontend and proxies same-origin requests to the `opsforge-api` alias on the `frontend` network. Only Nginx publishes a loopback host port. The API reaches `sql` on the internal `backend` network, which the Compose configuration makes available only to the API, SQL Server and the one-shot `migrate` service. The migration service creates the dedicated database, applies the EF migration script and grants the application login table-level CRUD permissions before the API starts. SQL Server stores its data on a named volume. See [local setup and verification](development.md#local-docker-compose-stack).

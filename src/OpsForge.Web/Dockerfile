@@ -15,6 +15,8 @@ USER root
 RUN apk add --no-cache busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY routing-compose.conf routing-azure.conf /etc/nginx/opsforge/
+COPY --chmod=0755 40-opsforge-routing.sh /docker-entrypoint.d/
 COPY --from=build /app/dist/ /srv/opsforge/
 
 USER 101
