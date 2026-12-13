@@ -95,7 +95,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 10 · Azure Cloud Deployment
 
-- **Status** — Web routing and the [trial runbook](azure-deployment.md) are ready for review. Image verification and live Azure acceptance remain pending.
+- **Status** — Merged in PR #29. The owner confirmed local tests and successful merge CI. Independent verification of the selected release and live [Azure trial](azure-deployment.md) acceptance remain pending.
 - **Objective** — Verify the delivery model in Azure Container Apps.
 - **Deliverables** — One Web image for Compose and Container Apps, a manual migration Job and private Azure SQL connectivity in a disposable, separately authorized trial.
 - **Acceptance criteria** — Verify the release digests and attestations, allow and deny paths, revisions, probes, CRUD, data preservation on migration rerun and removal of demo resources.
@@ -104,6 +104,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 11 · Infrastructure as Code
 
+- **Status** — [Resource-group Bicep templates and offline checks](azure-infrastructure.md) passed local verification with Bicep 0.39.26 and zero warnings. Provider validation, repeat deployment and live Azure acceptance remain pending.
 - **Objective** — Make the agreed cloud environment reproducible.
 - **Deliverables** — Bicep templates and environment parameters for the selected Azure topology.
 - **Acceptance criteria** — Validate templates and review proposed changes. Verify repeatability by using the templates to reproduce an environment after separate authorization.

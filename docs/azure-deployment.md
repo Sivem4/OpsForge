@@ -2,6 +2,8 @@
 
 Phase 10 is a manual, disposable demonstration. Live acceptance is pending. Keep the existing CI, staging and rollback paths. Use synthetic data only. Incident writes have no application authentication. An IP rule grants access to everyone behind that address.
 
+The [Bicep design and offline checks](azure-infrastructure.md) cover the same topology. For a separately approved template trial, follow its state order instead of manually creating template-owned resources or applying the Web PATCH below. Keep all release, authorization, SQL, network verification and teardown gates in this runbook.
+
 ## 1. Check the image locally
 
 Use PowerShell 7.5+, the pinned SDK and a local Linux amd64 Docker Engine. Run both blocks from the repository root in one session. Reserve port 18082 and the Phase 2 subnet in [development](development.md). The focused CRUD test uses disposable SQL Server via Testcontainers and requires acceptance of the [SQL Server license](https://go.microsoft.com/fwlink/?linkid=857698). Nothing here publishes images or opens an Azure endpoint.
