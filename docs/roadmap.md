@@ -1,6 +1,6 @@
 # OpsForge roadmap
 
-Phases 0-8 are merged into main. The owner confirmed Phase 8 PR acceptance and both local rollback scenarios. Hosted rollback, attestation and reassessment acceptance remain pending. Phase 9 awaits container runtime acceptance. The [architecture](architecture.md) records the topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
+Phases 0–11 are merged into main. The owner confirmed both local rollback scenarios and reports successful local observability exercises. Hosted rollback, independent attestation verification, manual reassessment and live Azure acceptance remain pending. See the [evidence inventory](architecture.md#verification-inventory). The [architecture](architecture.md) records the topology, verification and release design. Each phase follows the [development workflow](development-workflow.md).
 
 Security requirements apply throughout delivery. Phases 2–6 establish controls at the point where each risk is introduced. Phase 8 extends those controls.
 
@@ -86,7 +86,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 9 · Observability and Production Diagnostics
 
-- **Status** - Implemented. Container exercises await local Docker acceptance.
+- **Status** - Merged in PR #23. The owner reports successful local [container exercises](observability.md#isolated-exercises).
 - **Objective** - Diagnose an application or deployment issue from operational signals.
 - **Deliverables** - Structured Serilog logs, correlated OpenTelemetry traces and metrics, an opt-in Docker dashboard and a [diagnostic runbook](observability.md).
 - **Acceptance criteria** - Validate safe request and SQL telemetry and confirm readiness, workload continuity and recovery during the isolated SQL and Collector outage exercises.
@@ -104,7 +104,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 11 · Infrastructure as Code
 
-- **Status** — [Resource-group Bicep templates and offline checks](azure-infrastructure.md) passed local verification with Bicep 0.39.26 and zero warnings. Provider validation, repeat deployment and live Azure acceptance remain pending.
+- **Status** — Merged in PR #30. [Resource-group Bicep templates and offline checks](azure-infrastructure.md) passed local verification with Bicep 0.39.26 and zero warnings. Provider validation, repeat deployment and live Azure acceptance remain pending.
 - **Objective** — Make the agreed cloud environment reproducible.
 - **Deliverables** — Bicep templates and environment parameters for the selected Azure topology.
 - **Acceptance criteria** — Validate templates and review proposed changes. Verify repeatability by using the templates to reproduce an environment after separate authorization.
@@ -113,6 +113,7 @@ Security requirements apply throughout delivery. Phases 2–6 establish controls
 
 ## Phase 12 · Portfolio Finalization
 
+- **Status** — [Demo](demo.md) and [release trace procedure](architecture.md#trace-one-release) prepared for review. Owner walkthrough and a complete single-release evidence record are pending. Documentation review does not certify the deferred operational exercises.
 - **Objective** — Make the project and its engineering decisions easy to evaluate.
 - **Deliverables** — An updated README, a demonstration guide, and verified evidence of the build, delivery, and recovery flow.
 - **Acceptance criteria** — A reviewer can follow the documented demo, trace a commit to its deployed artifact, and see the evidence behind the operational claims.
